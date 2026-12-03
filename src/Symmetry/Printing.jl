@@ -3,7 +3,7 @@
 function number_to_simple_string(x::Real; digits, tol=1e-12)
     is_integer(x; tol) && return string(round(Int, x))
     s = string(round(x; sigdigits=digits))
-    return endswith(s, ".0") ? chop(s; tail=2) : s
+    return endswith(s, ".0") ? s[1:end-2] : s
 end
 
 # Convert number to string using simple math formulas where possible.
