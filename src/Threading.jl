@@ -18,20 +18,15 @@ threading_blas_backend() = Sys.isapple() ? :AppleAccelerate : Sys.ARCH === :x86_
 """
     load_blas_for_threading()
 
-Loads a BLAS backend that scales better under multi-threaded workloads.
-Specifically, this function replaces Julia's OpenBLAS default with either MKL or
-AppleAccelerate, depending on the platform.
+Loads and configures the BLAS backend for better scaling over parallel linear
+algebra operations. Doing so significantly accelerates Sunny calculations
+launched with the `threaded=true` option, e.g., spin wave [`intensities`](@ref).
 
-Changing the BLAS backend is especially recommended for [`SpinWaveTheory`](@ref)
-calculations whenever `threaded=true` is enabled. Although OpenBLAS is fast for
-serial workloads, it employs a global thread lock that can strongly bottleneck
-parallelized operations on small matrices.
-
-If Julia runs with multiple threads, MKL is restricted to one thread per call,
-via `BLAS.set_num_threads(1)`. Otherwise, each Julia thread would spawn its own
-MKL threads, and the oversubscription can slow threaded calculations several
-times over. To restore multi-threaded MKL, e.g., for operations on large
-matrices outside of threaded calculations, call `BLAS.set_num_threads(n)`.
+Julia's default backend, OpenBLAS, employs a global thread lock that can defeat
+multi-threaded parallelism. This function replaces OpenBLAS with a
+better-scaling alternative (currently MKL or AppleAccelerate) appropriate to the
+platform. Additionally, it will call `BLAS.set_num_threads(1)` so that each BLAS
+operation spawns no additional threads.
 """
 function load_blas_for_threading()
     backend = threading_blas_backend()
@@ -39,19 +34,16 @@ function load_blas_for_threading()
         error("Cannot recommend an alternative to OpenBLAS for this platform: ", Sys.MACHINE)
 
     isnothing(Base.find_package(String(backend))) &&
-        error("Backend $backend is recommended; install it in the Julia package manager.")
+        error("Backend $backend is recommended; install it in the Julia package manager")
 
-    Base.eval(Main, :(using $backend))
-    using_openblas() && error("Loaded $backend, but OpenBLAS is still the BLAS backend.")
+    Base.eval(Main, :(import $backend))
+    using_openblas() && error("Imported $backend, but OpenBLAS is still the BLAS backend")
 
-    # By default, MKL spawns threads within each call, also from each Julia
-    # thread. On a 24-core x86 host, this oversubscription slowed threaded
-    # SpinWaveTheory intensities by 5× relative to MKL_NUM_THREADS=1.
-    if backend == :MKL && Threads.nthreads() > 1
+    if BLAS.get_num_threads() > 1
         BLAS.set_num_threads(1)
-        println("Loaded $backend as the BLAS backend, with one thread per call.")
+        println("Loaded $backend and called BLAS.set_num_threads(1)")
     else
-        println("Loaded $backend as the BLAS backend.")
+        println("Loaded $backend")
     end
     return nothing
 end
