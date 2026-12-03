@@ -18,14 +18,15 @@ threading_blas_backend() = Sys.isapple() ? :AppleAccelerate : Sys.ARCH === :x86_
 """
     load_blas_for_threading()
 
-Loads a BLAS backend that scales better under multi-threaded workloads.
-Specifically, this function replaces Julia's OpenBLAS default with either MKL or
-AppleAccelerate, depending on the platform.
+Loads and configures the BLAS backend for better scaling over parallel linear
+algebra operations. Doing so significantly accelerates Sunny calculations
+launched with the `threaded=true` option, e.g., spin wave [`intensities`](@ref).
 
-Changing the BLAS backend is especially recommended for [`SpinWaveTheory`](@ref)
-calculations whenever `threaded=true` is enabled. Although OpenBLAS is fast for
-serial workloads, it employs a global thread lock that can strongly bottleneck
-parallelized operations on small matrices.
+Julia's default backend, OpenBLAS, employs a global thread lock that can defeat
+multi-threaded parallelism. This function replaces OpenBLAS with a
+better-scaling alternative (currently MKL or AppleAccelerate) appropriate to the
+platform. Additionally, it will call `BLAS.set_num_threads(1)` so that each BLAS
+operation spawns no additional threads.
 """
 function load_blas_for_threading()
     backend = threading_blas_backend()
@@ -33,12 +34,17 @@ function load_blas_for_threading()
         error("Cannot recommend an alternative to OpenBLAS for this platform: ", Sys.MACHINE)
 
     isnothing(Base.find_package(String(backend))) &&
-        error("Backend $backend is recommended; install it in the Julia package manager.")
+        error("Backend $backend is recommended; install it in the Julia package manager")
 
-    Base.eval(Main, :(using $backend))
-    using_openblas() && error("Loaded $backend, but OpenBLAS is still the BLAS backend.")
+    Base.eval(Main, :(import $backend))
+    using_openblas() && error("Imported $backend, but OpenBLAS is still the BLAS backend")
 
-    println("Loaded $backend as the BLAS backend.")
+    if BLAS.get_num_threads() > 1
+        BLAS.set_num_threads(1)
+        println("Loaded $backend and called BLAS.set_num_threads(1)")
+    else
+        println("Loaded $backend")
+    end
     return nothing
 end
 
