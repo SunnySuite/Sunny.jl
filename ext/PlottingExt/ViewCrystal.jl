@@ -57,23 +57,27 @@ function exchange_magnitude(interactions)
 end
 
 # Return an axis scaling and quaternion rotation corresponding to J
-function exchange_decomposition(J)
+function exchange_decomposition(J::Mat3)
     # Absolute value of eigenvalues control scaling of ellipsoidal axis, with
     # ellipsoid volume depicting interaction strength.
     vals, vecs = eigen(Hermitian(J+J')/2)
 
     # If vecs includes a reflection, then permute columns
     if det(vecs) < 0
-        vals = [vals[2], vals[1], vals[3]]
+        vals = Vec3(vals[2], vals[1], vals[3])
         vecs = hcat(vecs[:,2], vecs[:,1], vecs[:,3])
     end
 
     # Now vecs is a pure rotation
     @assert vecs'*vecs ≈ I && det(vecs) ≈ 1
 
-    # Quaternion that rotates Cartesian coordinates into principle axes of J.
-    axis, angle = Sunny.matrix_to_axis_angle(Mat3(vecs))
-    q = iszero(axis) ? Makie.Quaternionf(0,0,0,1) : Makie.qrotation(axis, angle)
+    # Quaternion that rotates Cartesian coordinates into principal axes of J.
+    axis, angle = Sunny.matrix_to_axis_angle(vecs)
+    q = if iszero(axis)
+        Makie.Quaternionf(0, 0, 0, 1)
+    else
+        Makie.qrotation(Makie.Vec3f(axis), Float32(angle))
+    end
 
     return (vals, q)
 end
@@ -82,7 +86,7 @@ function draw_exchange_geometries(; ax, visible, ionradius, pts, scaled_exchange
 
     ### Ellipsoids for symmetric exchanges
 
-    # Dimensionless scalings and rotations associated with principle axes
+    # Dimensionless scalings and rotations associated with principal axes
     decomps = exchange_decomposition.(scaled_exchanges)
     scalings = map(x -> x[1], decomps)
     rotation = map(x -> x[2], decomps)
@@ -283,7 +287,7 @@ function label_atoms(cryst; ismagnetic, sys)
                 R_site = Sunny.rotation_between_sites(cryst, i, i_ref)
                 push!(ret, Sunny.allowed_g_tensor_string(cryst, i_ref; R_site, prefix="Aniso: ", digits=8))
             elseif !Sunny.is_entangled(sys)
-                site = Sunny.map_atom_to_other_system(cryst, i, sys)
+                site = Sunny.position_to_site(sys, cryst.positions[i])
                 stvexp = Sunny.get_stevens_expansion_at(sys, site)
                 aniso = Sunny.unrenormalize_quadratic_anisotropy(stvexp, sys, site)
                 basis_strs = Sunny.number_to_simple_string.(aniso; digits=3)

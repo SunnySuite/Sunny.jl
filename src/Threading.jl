@@ -38,13 +38,10 @@ function load_blas_for_threading()
 
     Base.eval(Main, :(import $backend))
     using_openblas() && error("Imported $backend, but OpenBLAS is still the BLAS backend")
+    BLAS.set_num_threads(1)
 
-    if BLAS.get_num_threads() > 1
-        BLAS.set_num_threads(1)
-        println("Loaded $backend and called BLAS.set_num_threads(1)")
-    else
-        println("Loaded $backend")
-    end
+    n = Threads.nthreads()
+    @info "Loaded $backend with BLAS.set_num_threads(1) for $n Julia threads"
     return nothing
 end
 
