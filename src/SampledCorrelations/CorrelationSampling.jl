@@ -48,16 +48,31 @@ function new_sample!(sc::SampledCorrelations, sys::System)
     return nothing
 end
 
-function accum_sample!(sc::SampledCorrelations; window)
+function accum_sample!(sc::SampledCorrelations; window, subtract_mean=false)
     (; data, M, samplebuf, corrbuf, space_fft!, time_fft!, corr_fft!, corr_ifft!) = sc
     (; corr_pairs) = sc.measure
     natoms = size(samplebuf)[5]
     num_time_offsets = size(samplebuf, 6)
     T = (num_time_offsets÷2) + 1 # Duration that each signal was recorded for
 
-    # Time offsets (in samples) Δt = [0,1,...,(T-1),-(T-1),...,-1] produced by 
+    # Time offsets (in samples) Δt = [0,1,...,(T-1),-(T-1),...,-1] produced by
     # the cross-correlation between two length-T signals
     time_offsets = FFTW.fftfreq(num_time_offsets, num_time_offsets)
+
+    if subtract_mean
+        # Split each observable into its time average Ā over the recorded
+        # segment and the fluctuation A(t) - Ā. Only the fluctuation is
+        # Fourier transformed in time. The correlation of Ā with itself is
+        # constant in Δt, and is restored below as a δ-function at ω = 0. This
+        # removes the cross terms between Ā and A(t) - Ā, which the estimator
+        # weights by 1/(T - |Δt|) and which otherwise leak a large elastic
+        # signal (e.g., a magnetic Bragg peak) over all frequencies.
+        mean_obs = sum(view(samplebuf, :, :, :, :, :, 1:T); dims=6) ./ T
+        @views samplebuf[:, :, :, :, :, 1:T] .-= mean_obs
+        # Lattice transform of Ā with the same convention and normalization
+        # as `samplebuf` below.
+        mean_obs .= conj.(FFTW.fft(conj.(mean_obs), (2, 3, 4))) ./ √prod(size(samplebuf)[2:4])
+    end
 
     # Transform A(q) = ∑ exp(iqr) A(r).
     # This is opposite to the FFTW convention, so we must conjugate
@@ -112,6 +127,16 @@ function accum_sample!(sc::SampledCorrelations; window)
 
         corr_fft! * corrbuf
 
+        if subtract_mean
+            # Elastic part. A correlation that is constant in Δt, with value
+            # conj(Ā_α) Ā_β, is placed entirely in the ω = 0 bin, with weight
+            # chosen so that the zero-lag sum rule, mean over all ω bins of
+            # the data, is the same as without mean subtraction.
+            mean_α = @view mean_obs[α, :, :, :, i, 1]
+            mean_β = @view mean_obs[β, :, :, :, j, 1]
+            @views @. corrbuf[:, :, :, 1] += num_time_offsets * conj(mean_α) * mean_β
+        end
+
         if isnothing(M)
             for k in eachindex(databuf)
                 # Store the diff for one complex number on the stack.
@@ -144,7 +169,7 @@ end
 
 
 """
-    add_sample!(sc::SampledCorrelations, sys::System)
+    add_sample!(sc::SampledCorrelations, sys::System; subtract_mean=false)
     add_sample!(sc::SampledCorrelationsStatic, sys::System)
 
 Measure pair correlation data for the spin configuration in `sys`, and
@@ -154,10 +179,18 @@ spin trajectory, recording correlations in both space and time. Conversely,
 [`SampledCorrelationsStatic`](@ref), will record only spatial correlations for
 the single spin configuration that is provided.
 
+With `subtract_mean=true`, the time average of each observable over the
+trajectory is subtracted before the Fourier transform in time, and the
+correlation of these time averages is added back as a δ-function in the ω = 0
+bin. Energy-integrated intensities, and hence sum rules, are unchanged. In an
+ordered phase this prevents the elastic (Bragg) signal from leaking into
+finite-energy bins, where it can appear as vertical streaks at the ordering
+wavevectors. Use the same setting for every sample accumulated into `sc`.
+
 Time-integration will update the spin configuration of `sys` in-place. To avoid
 this mutation, consider calling [`clone_system`](@ref) prior to `add_sample!`.
 """
-function add_sample!(sc::SampledCorrelations, sys::System; window=:cosine)
+function add_sample!(sc::SampledCorrelations, sys::System; window=:cosine, subtract_mean=false)
     # Sunny now estimates the dynamical structure factor in two steps. First, it
     # estimates real-time correlations C(t) = ⟨S(t)S(0)⟩ from classical
     # dynamics. Second, it takes the Fourier transform of C(t) to get the
@@ -176,7 +209,7 @@ function add_sample!(sc::SampledCorrelations, sys::System; window=:cosine)
     # This may be of interest for extracting real-time dynamical correlations.
 
     new_sample!(sc, sys)
-    accum_sample!(sc; window)
+    accum_sample!(sc; window, subtract_mean)
 end
 
 function add_sample!(sc::SampledCorrelationsStatic, sys::System; window=:cosine)

@@ -101,6 +101,43 @@
     @test res.data[1] != res.data[2]
 end
 
+@testitem "Mean subtraction" begin
+    # Heisenberg ferromagnet on a two-atom cell: the total magnetization, i.e.
+    # the q = 0 signal, is conserved by the dynamics.
+    cryst = Sunny.diamond_crystal()
+    sys = System(cryst, [1 => Moment(s=1, g=2)], :dipole; dims=(2, 2, 2), seed=0)
+    set_exchange!(sys, -1.0, Bond(1, 3, [0, 0, 0]))
+    langevin = Langevin(0.02; damping=0.1, kT=0.2)
+    for _ in 1:2000
+        step!(sys, langevin)
+    end
+
+    energies = range(0, 6, 40)
+    measure = ssf_trace(sys; apply_g=false)
+    sc1 = SampledCorrelations(sys; dt=0.04, energies, measure)
+    sc2 = SampledCorrelations(sys; dt=0.04, energies, measure)
+    add_sample!(sc1, clone_system(sys))
+    add_sample!(sc2, clone_system(sys); subtract_mean=true)
+
+    # Sum rule is unchanged
+    qgrid = Sunny.available_wave_vectors(sc1)[:]
+    I1 = intensities(sc1, qgrid; energies=:available_with_negative, kT=nothing)
+    I2 = intensities(sc2, qgrid; energies=:available_with_negative, kT=nothing)
+    @test isapprox(sum(I1.data), sum(I2.data); rtol=1e-10)
+
+    # At q = 0 the signal is constant in time, so with mean subtraction all
+    # intensity sits in the ω = 0 bin. Without it, the window spreads the
+    # elastic intensity over neighboring bins.
+    q0 = [[0.0, 0.0, 0.0]]
+    J1 = intensities(sc1, q0; energies=:available_with_negative, kT=nothing)
+    J2 = intensities(sc2, q0; energies=:available_with_negative, kT=nothing)
+    i0 = findfirst(iszero, J2.energies)
+    rest(d) = sum(abs, d) - abs(d[i0])
+    @test rest(J2.data) < 1e-8 * abs(J2.data[i0])
+    @test rest(J1.data) > 0.1 * abs(J1.data[i0])
+    @test isapprox(sum(J1.data), sum(J2.data); rtol=1e-8)
+end
+
 @testitem "Merge correlations" begin
     # Set up a system.
     sys = System(Sunny.diamond_crystal(), [1 => Moment(s=3/2, g=2)], :dipole; dims=(2, 2, 2), seed=101)
