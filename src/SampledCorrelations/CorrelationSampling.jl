@@ -63,10 +63,11 @@ function accum_sample!(sc::SampledCorrelations; window, subtract_mean=false)
         # Split each observable into its time average Ā over the recorded
         # segment and the fluctuation A(t) - Ā. Only the fluctuation is
         # Fourier transformed in time. The correlation of Ā with itself is
-        # constant in Δt, and is restored below as a δ-function at ω = 0. This
-        # removes the cross terms between Ā and A(t) - Ā, which the estimator
-        # weights by 1/(T - |Δt|) and which otherwise leak a large elastic
-        # signal (e.g., a magnetic Bragg peak) over all frequencies.
+        # constant in Δt, and is restored below, after the same windowing as
+        # the fluctuation correlations. This removes the cross terms between Ā
+        # and A(t) - Ā, which the estimator weights by 1/(T - |Δt|) and which
+        # otherwise leak a large elastic signal (e.g., a magnetic Bragg peak)
+        # over all frequencies.
         mean_obs = sum(view(samplebuf, :, :, :, :, :, 1:T); dims=6) ./ T
         @views samplebuf[:, :, :, :, :, 1:T] .-= mean_obs
         # Lattice transform of Ā with the same convention and normalization
@@ -99,6 +100,26 @@ function accum_sample!(sc::SampledCorrelations; window, subtract_mean=false)
 
     count = sc.nsamples += 1
 
+    @assert window in (:cosine, :rectangular)
+    window_func = if window == :cosine
+        # Multiply the real-time correlation data by a cosine window that
+        # smoothly goes to zero at offsets approaching the trajectory length,
+        # Δt → T. This smooth windowing mitigates ringing artifacts that appear
+        # when imposing periodicity on the real-space trajectory. Note,
+        # however, that windowing also broadens the signal S(ω) on the
+        # characteristic scale of one frequency bin Δω = 2π/T.
+        cos.(range(0, π, length=num_time_offsets+1)[1:end-1]).^2
+    else
+        ones(num_time_offsets)
+    end
+
+    if subtract_mean
+        # Frequency-space image of a correlation that is constant in Δt, after
+        # windowing. For the cosine window this is nonzero only at ω = 0 and
+        # the two neighboring bins; for the rectangular window only at ω = 0.
+        window_spectrum = reshape(real.(FFTW.fft(window_func)), 1, 1, 1, num_time_offsets)
+    end
+
     for j in 1:natoms, i in 1:natoms, (c, (α, β)) in enumerate(corr_pairs)
         # α, β = ci.I
 
@@ -113,28 +134,23 @@ function accum_sample!(sc::SampledCorrelations; window, subtract_mean=false)
         corr_ifft! * corrbuf
         corrbuf ./= n_contrib
 
-        @assert window in (:cosine, :rectangular)
         if window == :cosine
-            # Multiply the real-time correlation data by a cosine window that
-            # smoothly goes to zero at offsets approaching the trajectory
-            # length, Δt → T. This smooth windowing mitigates ringing artifacts
-            # that appear when imposing periodicity on the real-space
-            # trajectory. Note, however, that windowing also broadens the signal
-            # S(ω) on the characteristic scale of one frequency bin Δω = 2π/T.
-            window_func = cos.(range(0, π, length=num_time_offsets+1)[1:end-1]).^2
             corrbuf .*= reshape(window_func, 1, 1, 1, num_time_offsets)
         end
 
         corr_fft! * corrbuf
 
         if subtract_mean
-            # Elastic part. A correlation that is constant in Δt, with value
-            # conj(Ā_α) Ā_β, is placed entirely in the ω = 0 bin, with weight
-            # chosen so that the zero-lag sum rule, mean over all ω bins of
-            # the data, is the same as without mean subtraction.
-            mean_α = @view mean_obs[α, :, :, :, i, 1]
-            mean_β = @view mean_obs[β, :, :, :, j, 1]
-            @views @. corrbuf[:, :, :, 1] += num_time_offsets * conj(mean_α) * mean_β
+            # Elastic part: the constant correlation conj(Ā_α) Ā_β, windowed
+            # and transformed like the fluctuation part. Its zero-lag value is
+            # unchanged, so the sum rule (mean over all ω bins) is the same as
+            # without mean subtraction. Restoring it with the window, rather
+            # than as a δ-function at ω = 0, also compensates on average the
+            # downward bias of the fluctuation correlations, which comes from
+            # subtracting a sample mean rather than the true mean.
+            mean_α = @view mean_obs[α, :, :, :, i, :]
+            mean_β = @view mean_obs[β, :, :, :, j, :]
+            @. corrbuf += window_spectrum * conj(mean_α) * mean_β
         end
 
         if isnothing(M)
@@ -180,12 +196,15 @@ spin trajectory, recording correlations in both space and time. Conversely,
 the single spin configuration that is provided.
 
 With `subtract_mean=true`, the time average of each observable over the
-trajectory is subtracted before the Fourier transform in time, and the
-correlation of these time averages is added back as a δ-function in the ω = 0
-bin. Energy-integrated intensities, and hence sum rules, are unchanged. In an
-ordered phase this prevents the elastic (Bragg) signal from leaking into
-finite-energy bins, where it can appear as vertical streaks at the ordering
-wavevectors. Use the same setting for every sample accumulated into `sc`.
+trajectory is subtracted before the Fourier transform in time. The correlation
+of these time averages is added back as a constant in time, windowed like the
+rest of the data, so that it occupies only the ω = 0 bin (and, for the cosine
+window, its two neighbors). Energy-integrated intensities, and hence sum rules,
+are unchanged, and a signal that is constant in time gives the same result as
+without mean subtraction. In an ordered phase this prevents the elastic (Bragg)
+signal from leaking into finite-energy bins, where it can appear as vertical
+streaks at the ordering wavevectors. Use the same setting for every sample
+accumulated into `sc`.
 
 Time-integration will update the spin configuration of `sys` in-place. To avoid
 this mutation, consider calling [`clone_system`](@ref) prior to `add_sample!`.

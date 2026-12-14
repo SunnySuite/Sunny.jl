@@ -125,17 +125,37 @@ end
     I2 = intensities(sc2, qgrid; energies=:available_with_negative, kT=nothing)
     @test isapprox(sum(I1.data), sum(I2.data); rtol=1e-10)
 
-    # At q = 0 the signal is constant in time, so with mean subtraction all
-    # intensity sits in the ω = 0 bin. Without it, the window spreads the
-    # elastic intensity over neighboring bins.
+    # At q = 0 the signal is constant in time. There are no cross terms
+    # between mean and fluctuation, so mean subtraction changes nothing.
     q0 = [[0.0, 0.0, 0.0]]
     J1 = intensities(sc1, q0; energies=:available_with_negative, kT=nothing)
     J2 = intensities(sc2, q0; energies=:available_with_negative, kT=nothing)
-    i0 = findfirst(iszero, J2.energies)
-    rest(d) = sum(abs, d) - abs(d[i0])
-    @test rest(J2.data) < 1e-8 * abs(J2.data[i0])
-    @test rest(J1.data) > 0.1 * abs(J1.data[i0])
-    @test isapprox(sum(J1.data), sum(J2.data); rtol=1e-8)
+    @test isapprox(J1.data, J2.data; rtol=1e-8)
+
+    # Synthetic signals c + f(t) and f(t). With mean subtraction, adding the
+    # constant c changes only the ω = 0 bin and, for the cosine window, its two
+    # neighbors. Without it, the cross terms between c and f(t) spread over
+    # all bins.
+    function accum_synthetic(f, c; subtract_mean)
+        sc = SampledCorrelations(sys; dt=0.04, energies, measure)
+        T = size(sc.samplebuf, 6) ÷ 2 + 1
+        sc.samplebuf .= 0
+        for t in 1:T
+            sc.samplebuf[:, :, :, :, :, t] .= c .+ f[:, :, :, :, :, t]
+        end
+        Sunny.accum_sample!(sc; window=:cosine, subtract_mean)
+        return sc.data
+    end
+    sc0 = SampledCorrelations(sys; dt=0.04, energies, measure)
+    T = size(sc0.samplebuf, 6) ÷ 2 + 1
+    f = randn(Sunny.Random.Xoshiro(1), ComplexF64, size(sc0.samplebuf)[1:5]..., T)
+    c = randn(Sunny.Random.Xoshiro(2), ComplexF64, size(sc0.samplebuf)[1:5]...)
+    near_zero = [1, 2, size(sc0.samplebuf, 6)]
+    far = setdiff(axes(sc0.samplebuf, 6), near_zero)
+    Δ = accum_synthetic(f, c; subtract_mean=true) - accum_synthetic(f, 0; subtract_mean=true)
+    @test maximum(abs, Δ[:, :, :, :, :, :, far]) < 1e-10 * maximum(abs, Δ)
+    Δ = accum_synthetic(f, c; subtract_mean=false) - accum_synthetic(f, 0; subtract_mean=false)
+    @test maximum(abs, Δ[:, :, :, :, :, :, far]) > 1e-3 * maximum(abs, Δ)
 end
 
 @testitem "Merge correlations" begin
