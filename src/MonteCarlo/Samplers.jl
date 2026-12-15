@@ -69,14 +69,14 @@ macro mix_proposals(terms...)
     return quote
         let
             # Calculative cumulative probabilities for use in branching
-            weights = SVector{$nterms, Float64}($(terms[1,:]...))
+            weights = SVector{$nterms, Float64}($(esc.(terms[1, :])...))
             probs = weights / sum(weights)
             cumprobs = accumulate(+, probs)
             @assert cumprobs[end] ≈ 1.0
 
             # Storing the functions in a tuple preserves type information to avoid
             # dynamic dispatch.
-            fns = ($(terms[2,:]...),)
+            fns = ($(esc.(terms[2, :])...),)
 
             function ret(sys::System{N}, site) where N
                 r = rand(sys.rng)
