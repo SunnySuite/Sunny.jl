@@ -744,11 +744,12 @@ end
         @test abs(δ + real(Sunny.cubic_self_energy(swt, [[0, 0, 0]]; η=1e-8, grid)[2])) < 1e-8 * δ
     end
     # The on-shell bands take the cancelling static part at real ω = 0, so a
-    # soft band does not move with η, even at ε ≈ η. At ε + iη it moved by 25%.
+    # soft band barely moves with η, even at ε ≈ η, where the regulator of
+    # `on_shell_poles` acts. At ε + iη it moved by 25%.
     let sys = canted_square(1/2, 1), swt = SpinWaveTheory(sys; measure=ssf_perp(sys))
         soft(η) = minimum(Sunny.corrected_channels(swt, [[0.005, 0.005, 0]], :one_loop_on_shell;
                                                    energies=Float64[], η, grid=(24, 24, 1)).bands.disp)
-        @test soft(0.05) ≈ soft(0.02) rtol=1e-3
+        @test soft(0.05) ≈ soft(0.02) rtol=5e-3
     end
 
     # The second symmetry is broken only by an onsite anisotropy. Every term
@@ -825,6 +826,14 @@ end
     Σ = Sunny.cubic_self_energy(swt, q; η=0.01, grid=(48, 48, 1))[:]
     @test imag(Σ[3]) ≈ imag(Σs[2][3]) / 2 rtol=0.01
     @test imag(Σ[1]) / imag(Σs[2][1]) > 0.85
+
+    # Along Γ–M two folded bands are degenerate, and `bogoliubov!` picks an
+    # arbitrary basis for them. Degenerate perturbation theory makes the
+    # on-shell shifts those of the bands just off the line, where symmetry
+    # labels them. The diagonal in the arbitrary basis was off by 2e-3.
+    let λ(q) = sort(Sunny.corrected_dispersion_on_shell(swt, [q]; η=0.05, grid=(24, 24, 1))[:])
+        @test λ([0.455, 0, 0]) ≈ λ([0.455, 1e-5, 0]) atol=1e-4
+    end
 
     # ---- The corrected spectral function ----
 
@@ -1040,18 +1049,17 @@ end
     # inequivalent sublattices, an off-diagonal Σ̂, a canted structure with a
     # nonzero tadpole, anisotropy words at two Stevens orders, a biquadratic
     # exchange, unequal spins, nonzero bond offsets, a quadrupole observable in
-    # each of modes :dipole and :SUN, and a triclinic cell with no site
-    # symmetry — there is no invariant being checked, only reproducibility. The
-    # two Stevens orders come from `anisotropic_square`, since the k > 2 words
-    # of `cluster_aniso` vanish identically at the small spins that keep the
+    # each of modes :dipole and :SUN, and a triclinic cell with no site symmetry
+    # — there is no invariant being checked, only reproducibility. The two
+    # Stevens orders come from `anisotropic_square`, since the k > 2 words of
+    # `cluster_aniso` vanish identically at the small spins that keep the
     # cluster cheap.
     #
     # The mean fields are summed on the loop grid passed below, so no adaptive
     # cubature enters, and the pair measures are binned at η/10, tight enough
-    # here that the binning is invisible at the `rtol` asserted.
-    # The ordered states are deterministic, either from an explicit
-    # `polarize_spins!` start or hard coded, so a rebuild reproduces both sums
-    # bit-for-bit.
+    # here that the binning is invisible at the `rtol` asserted. The ordered
+    # states are deterministic, either from an explicit `polarize_spins!` start
+    # or hard coded, so a rebuild reproduces both sums bit-for-bit.
     #
     # Re-pinned when the mean fields moved onto the loop grid. The cluster is
     # 𝐪-independent, so one point already integrated them exactly and only
@@ -1059,9 +1067,16 @@ end
     # square lattice every scheme moved by about 1%, the error of the mean
     # fields on an 8×8 grid; that is the price of summing them where the
     # self-energy is summed, and it is small against η. `:one_loop_on_shell` on
-    # the cluster was re-pinned again, by 3e-6, when its static part moved to
-    # ω = 0.
-    # Each `scheme` is pinned, as (sum, maximum) of the intensities.
+    # the cluster was re-pinned again, by 3e-6, when its static part moved to ω
+    # = 0. It was re-pinned once more when it became strict 1/s, Eq. (35) of
+    # Zhitomirsky and Chernyshev, with no band mixing and widths at the harmonic
+    # energy. On the anisotropic square the two bands, 1.0 apart, then shift to
+    # within 0.02 of each other, and their peaks merge. `:one_loop_projected`
+    # was re-pinned at the same time, when it became band by band, as in the
+    # scalar Dyson equation of Mourigal et al., and its peaks merge likewise.
+    # `:one_loop_on_shell` on the cluster moved by 7e-5 when bands softer than
+    # about 2η were regulated in `on_shell_poles`. Each `scheme` is pinned, as
+    # (sum, maximum) of the intensities.
     function pinned(swt, qs, energies, η, grid, scheme)
         res = Sunny.corrected_intensities(swt, qs, scheme; energies, η, grid)
         return [sum(res.data), maximum(res.data)]
@@ -1076,8 +1091,8 @@ end
             real(C[2, 1, 2, 1])
         end
         refs = [ssf_trace(sys; apply_g=false) => (; one_loop = [134.67891417203998, 8.349860176352514],
-                                                    one_loop_projected = [134.1001430057365, 8.330843191193743],
-                                                    one_loop_on_shell = [134.03117398331528, 8.269158004258141]),
+                                                    one_loop_projected = [133.9370034919186, 8.266160532669968],
+                                                    one_loop_on_shell = [134.03531095075328, 8.251549712910862]),
                 quadrupole => (; one_loop = [16.22226535928757, 0.35843088787581123])]
         for (measure, refs) in refs
             swt = SpinWaveTheory(sys; measure)
@@ -1101,8 +1116,8 @@ end
     let sys = anisotropic_square()
         swt = SpinWaveTheory(sys; measure=ssf_trace(sys; apply_g=false))
         refs = (; one_loop = [79.02848991053109, 3.8296352863687693],
-                  one_loop_projected = [74.58444179829294, 3.146640845289903],
-                  one_loop_on_shell = [74.7926152607717, 3.1485933083002178])
+                  one_loop_projected = [74.58797093994369, 4.590649138998106],
+                  one_loop_on_shell = [74.75013943312018, 4.750709342126411])
         for (scheme, ref) in pairs(refs)
             @test pinned(swt, [[0.3, 0.1, 0], [0.37, 0.22, 0]], range(0.2, 14.0, 200), 0.2, (8, 8, 1), scheme) ≈ ref rtol=1e-6
         end

@@ -40,7 +40,7 @@
 # physical instability, and the mode may carry little weight in the observable.
 # The interference terms linear in K_md are absent from the standard treatment,
 # which adds the two-magnon continuum to the magnon spectral function separately
-# [4, Sec. VI]. For a trace measure they cancel in a zone sum, but not
+# [5, Sec. VI]. For a trace measure they cancel in a zone sum, but not
 # pointwise.
 #
 # The schemes make three independent choices: which blocks of the self-energy to
@@ -54,16 +54,17 @@
 # below ω = 0 (see SelfEnergy.jl). The other two schemes assemble only the
 # magnon term w†Gw and the bare continuum K_dd.
 #
-# `:one_loop_projected` is the rotating-wave truncation. Each bath couples only
-# to the legs it resonates with, decay pairs to particles and source pairs to
-# holes, and the anomalous blocks are dropped. Each block takes its non-resonant
-# channel on shell, as in Ref. [6], which removes a spurious branch pushed up
-# from negative frequency near ±Q. Off the diagonal, it takes the van Vleck form
-# ½[K(ε_m) + K(ε_m′)] of `on_shell_form`. The particle block is then G₁₁ of Ref.
-# [5], Eq. (34), and the hole block its mirror G₁₁(-𝐪, -ω). The dropped
-# counter-rotating terms are suppressed by |Σ_anom|/(ω + ε), so they are O(1/s)
-# in the intensities and not small near a soft mode whose rotation generator has
-# a quadratic part (e.g. at ±K of the triangular lattice), where the 1/ε
+# `:one_loop_projected` is the rotating-wave truncation, band by band. Each bath
+# couples only to the legs it resonates with, decay pairs to particles and
+# source pairs to holes, the anomalous blocks are dropped, and bands do not mix
+# except within exactly degenerate subspaces (see `degenerate_rotation`), as in
+# the scalar equations of Refs. [3, 6]. Each leg takes its non-resonant channel
+# on shell, as in Ref. [6], which removes a spurious branch pushed up from
+# negative frequency near ±Q. Each particle leg is then G₁₁ of Ref. [3], Eq.
+# (34), and each hole leg its mirror G₁₁(-𝐪, -ω). The dropped counter-rotating
+# terms are suppressed by |Σ_anom|/(ω + ε), so they are O(1/s) in the
+# intensities and not small near a soft mode whose rotation generator has a
+# quadratic part (e.g. at ±K of the triangular lattice), where the 1/ε
 # divergences cancel only in the full Nambu inverse. There the scheme
 # overestimates the intensity at ω ≫ ε. Near Γ of a Heisenberg magnet,
 # total-spin conservation bounds the integrated intensity of the trace measure,
@@ -73,11 +74,12 @@
 # as does the full response of the projected model, which is why the projection
 # keeps the published assembly.
 #
-# `:one_loop_on_shell` linearizes the full Nambu Dyson equation at each pole, as
-# in Ref. [5], Eq. (35). The residues, which do change at first order, are
+# `:one_loop_on_shell` shifts each pole at strict order 1/s, ε_n + Re Σ_nn(ε_n),
+# and takes its width there too, Γ_n = -Im Σ_nn(ε_n), as in Ref. [3], Eq. (35),
+# without mixing bands except by degenerate perturbation theory; see
+# `on_shell_poles`. The residues, which do change at first order, are
 # deliberately not corrected, keeping the scheme a statement about the
-# dispersion. The details, including which channel sets each width, are at
-# `dyson_model`.
+# dispersion.
 #
 # The projection and the linearization both need the anomalous coupling to be
 # small against 2ε. Near a Goldstone mode in two dimensions it is not, which is
@@ -91,7 +93,7 @@
 # `:one_loop_on_shell` there is a first-order formula outside its range.
 #
 # No scheme dresses the internal lines, since self-consistent dressing gaps the
-# Goldstone modes [5, Sec. IV.C]; a corrected vacuum does so with a counterterm.
+# Goldstone modes [3, Sec. IV.C]; a corrected vacuum does so with a counterterm.
 
 """
     corrected_intensities(swt::SpinWaveTheory, qpts, scheme; energies, η, kernel=nothing, kT=0,
@@ -111,10 +113,10 @@ level. The type of approximation depends on `scheme`:
 
 Two additional options are included for historical comparison:
 
+- `:one_loop_projected` applies the Dyson equation to each band, with projection
+  to particle space.
 - `:one_loop_on_shell` replaces each magnon by a single Lorentzian with
   corrected energy and width, and adds the bare two-magnon continuum.
-- `:one_loop_projected` applies the Dyson equation with projection to particle
-  space.
 
 Keyword arguments are as in [`intensities`](@ref), but an intrinsic broadening
 `η` is required and `kT` must currently remain zero. The parameter `η` also acts
@@ -149,33 +151,34 @@ Set `verbose=true` to print a progress bar and diagnostics.
     breaks down, e.g. at low energies near certain Goldstone wavevectors. The net
     intensity is positive wherever the resummed propagator is stable.
 
-    The two alternative one-loop schemes agree with `:one_loop` on magnon energies
-    and widths through order ``1/s``. Both drop the anomalous self-energy [3–5],
-    which changes how higher orders are resummed. This choice ensures stability of
-    the dressed poles, but also hides any breakdown of perturbation theory. Dropping
-    the anomalous block also violates the Ward identities: near a soft mode, where
-    the anomalous self-energy is not small, the two schemes can produce spurious
-    intensity far from the magnon energy. Despite the Ward violations, all one-loop
-    schemes leave Goldstone modes gapless.
+    The two alternative one-loop schemes are included for historical compatibility
+    with Ref. [3]. They agree with `:one_loop` on magnon energies and widths through
+    order ``1/s``, but drop the anomalous self-energy [4, 5], which changes how
+    higher orders are resummed. This choice ensures stability of the dressed poles,
+    but also hides any breakdown of perturbation theory. Dropping the anomalous
+    block also violates the Ward identities: near a soft mode, where the anomalous
+    self-energy is not small, the two schemes can produce spurious intensity far
+    from the magnon energy. Goldstone modes nonetheless remain gapless, up to
+    quadrature error. Following the scalar equations of Ref. [3], neither scheme
+    mixes bands, except by degenerate perturbation theory where bands are exactly
+    degenerate.
 
-    `:one_loop_on_shell` keeps only the first-order shift and width of each pole,
-    ``ε̃ - iΓ = ε + Σ(ε)`` [5, Eq. (35)], evaluating the width at the shifted
-    energy. This gives a clean dispersion and decay rate for each band, but no
-    off-shell structure: the residues of the poles are not corrected, and each line
-    is Lorentzian, even where decay makes the true line shape strongly asymmetric.
-    Peak energies are singular where a magnon crosses a van Hove singularity of the
-    two-magnon continuum.
-
-    `:one_loop_projected` resums the Dyson equation within the particle block, and
-    adds the bare two-magnon continuum without interference. The spectrum is then
+    `:one_loop_projected` resums the Dyson equation for each band within the
+    particle block [3, Eq. (34)], and adds the bare two-magnon continuum without
+    interference. The non-resonant "source" self-energy is evaluated on shell, which
+    removes a spurious branch near the ordering wavevector [6]. The spectrum is
     positive by construction. Near a Goldstone mode, it overestimates the intensity
     above the magnon branch and in the continuum, and it violates the conservation
-    of total spin. The projection leaves open at which frequency each part of the
-    self-energy is evaluated. Sunny's implementation follows Ref. [6] and evaluates
-    the non-resonant "source" self-energy on shell, which removes a spurious branch
-    near the ordering wavevector.
+    of total spin.
 
-    `:two_magnon_ladder` is a ladder resummation beyond one-loop order [7]. It
+    `:one_loop_on_shell` keeps only the first-order shift and width of each pole,
+    ``ε̃ - iΓ = ε + Σ(ε)`` [3, Eq. (35)], at strict order ``1/s``. This gives a
+    clean dispersion and decay rate for each band, but no off-shell structure: the
+    residues of the poles are not corrected, and each line is Lorentzian, even where
+    decay makes the true line shape strongly asymmetric. Peak energies are singular
+    where a magnon crosses a van Hove singularity of the two-magnon continuum.
+
+    `:two_magnon_ladder` extends `:one_loop` to include ladder resummation [7]. It
     generalizes the method of Ref. [8] to continuous momenta and works in the full
     Nambu space. The two-magnon ladder is exact within the space of one- and
     two-magnon states. In a noncollinear state, the leading omitted coupling is the
@@ -194,15 +197,15 @@ Set `verbose=true` to print a progress bar and diagnostics.
    [289](https://jetp.ras.ru/cgi-bin/e/index/e/7/2/p289?a=list) (1958); _Energy
    spectrum of a non-ideal Bose gas_, Sov. Phys. JETP **7**,
    [299](https://jetp.ras.ru/cgi-bin/e/index/e/7/2/p299?a=list) (1958).
-3. [A. B. Harris, D. Kumar, B. I. Halperin, and P. C. Hohenberg, _Dynamics of an
-   antiferromagnet at low temperatures: Spin-wave damping and hydrodynamics_,
-   Phys. Rev. B **3**, 961 (1971)](https://doi.org/10.1103/PhysRevB.3.961).
-4. [A. L. Chernyshev and M. E. Zhitomirsky, _Spin waves in a triangular lattice
-   antiferromagnet: Decays, spectrum renormalization, and singularities_, Phys.
-   Rev. B **79**, 144416 (2009)](https://doi.org/10.1103/PhysRevB.79.144416).
-5. [M. E. Zhitomirsky and A. L. Chernyshev, _Colloquium: Spontaneous magnon
+3. [M. E. Zhitomirsky and A. L. Chernyshev, _Colloquium: Spontaneous magnon
    decays_, Rev. Mod. Phys. **85**, 219
    (2013)](https://doi.org/10.1103/RevModPhys.85.219).
+4. [A. B. Harris, D. Kumar, B. I. Halperin, and P. C. Hohenberg, _Dynamics of an
+   antiferromagnet at low temperatures: Spin-wave damping and hydrodynamics_,
+   Phys. Rev. B **3**, 961 (1971)](https://doi.org/10.1103/PhysRevB.3.961).
+5. [A. L. Chernyshev and M. E. Zhitomirsky, _Spin waves in a triangular lattice
+   antiferromagnet: Decays, spectrum renormalization, and singularities_, Phys.
+   Rev. B **79**, 144416 (2009)](https://doi.org/10.1103/PhysRevB.79.144416).
 6. [M. Mourigal, W. T. Fuhrman, A. L. Chernyshev, and M. E. Zhitomirsky,
    _Dynamical structure factor of triangular-lattice antiferromagnet_, Phys.
    Rev. B **88**, 094407 (2013)](https://doi.org/10.1103/PhysRevB.88.094407).
@@ -422,45 +425,29 @@ function dyson_model(se::SelfEnergy, scheme, zs)
     scheme == :one_loop && return (; Σ=Σstat, K=Kdec+Ksrc, poles=nothing, stable=true)
 
     if scheme == :one_loop_projected
-        # The rotating-wave truncation, see the head of this file: decay on the
-        # particle legs, source on the hole legs, each non-resonant channel
-        # frozen in the van Vleck form.
-        Kdec[L+1:2L, :, :] .= 0
-        Kdec[:, L+1:2L, :] .= 0
-        Ksrc[1:L, :, :] .= 0
-        Ksrc[:, 1:L, :] .= 0
-        frozen(ρ) = [sum(((j, v),) -> bin_entry(v, m, m′) * (1/(ε[m] - j * ρ.Δ) + 1/(ε[m′] - j * ρ.Δ)) / 2, ρ.bins; init=0im)
-                     for m in p, m′ in p]
-        Pp = [m ≤ L && m′ ≤ L for m in p, m′ in p]
-        Ph = [m > L && m′ > L for m in p, m′ in p]
-        Σ = Σstat .* (Pp .| Ph) + frozen(source) .* Pp + frozen(decay) .* Ph
-        return (; Σ, K=Kdec+Ksrc, poles=nothing, stable=true)
+        # The rotating-wave truncation, band by band, see the head of this file,
+        # in the basis of `degenerate_rotation`. Each leg n keeps its resonant
+        # channel, decay for a particle and source for a hole, and the other
+        # channel frozen on shell at ε_n. Rotated back, the matrices commute
+        # with the harmonic energies.
+        R = degenerate_rotation(ε, on_shell_form(se).M)
+        banded(A) = R * Diagonal([dot(R[:, n], A(n), R[:, n]) for n in p]) * R'
+        K = Kdec + Ksrc
+        for iz in axes(K, 3)
+            K[p, p, iz] = banded(n -> view(n ≤ L ? Kdec : Ksrc, p, p, iz))
+        end
+        (Fd, Fs) = map(ρ -> cauchy_transform((ρ,), complex.(ε)), (decay, source))
+        Σ = banded(n -> Σstat + view(n ≤ L ? Fs : Fd, p, p, n))
+        return (; Σ, K, poles=nothing, stable=true)
     end
 
     @assert scheme == :one_loop_on_shell
-    # The particle and hole blocks of the self-energy frozen on shell, see
-    # `on_shell_form`; the anomalous blocks are dropped. Each block is
-    # diagonalized in its Hermitian part, which mixes bands only at first order
-    # where they are nearly degenerate. The hole block at 𝐪 is the particle
-    # block at -𝐪 by the Nambu symmetry of K, so the hole poles are the exact
-    # mirror of the particle poles.
-    #
-    # Each pole takes its width from the channel that resonates at its own
-    # shifted energy: decay at λ > 0 for a particle, source at -λ for a hole.
-    # That channel's measure is positive semidefinite, so Γ ≥ 0 by
-    # construction. Reading the width at the shifted energy rather than at the
-    # harmonic one puts the threshold of the continuum where the pole sits.
+    # The poles of `on_shell_poles`, propagated through a frequency-independent
+    # diagonal self-energy, so that the magnons propagate as a sum of
+    # unit-weight Lorentzians
+    (; λ, Γ, U) = on_shell_poles(se)
     K = Kdec + Ksrc
-    M = on_shell_form(se)
-    (λp, Up) = eigen(Hermitian((M[1:L, 1:L] + M[1:L, 1:L]') / 2))
-    (λh, Uh) = eigen(Hermitian((M[L+1:2L, L+1:2L] + M[L+1:2L, L+1:2L]') / 2))
-    Kp = cauchy_transform((decay,), λp .+ im*η)
-    Kh = cauchy_transform((source,), -λh .+ im*η)
-    Γp = [-imag(dot(Up[:, n], view(Kp, 1:L, 1:L, n), Up[:, n])) for n in 1:L]
-    Γh = [imag(dot(Uh[:, n], view(Kh, L+1:2L, L+1:2L, n), Uh[:, n])) for n in 1:L]
-    # A frequency-independent Nambu matrix with exactly these poles, so that
-    # the magnons propagate as a sum of unit-weight Lorentzians
-    Σ = cat(Up * Diagonal(λp - im*Γp) * Up', Uh * Diagonal(λh + im*Γh) * Uh'; dims=(1, 2)) - Diagonal(abs.(ε))
+    Σ = U * Diagonal(λ - im * Γ .* [ones(L); -ones(L)]) * U' - Diagonal(abs.(ε))
     K[p, p, :] .= 0
-    return (; Σ, K, poles=(; λ=λp, Γ=Γp, U=Up), stable=true)
+    return (; Σ, K, poles=(; λ=λ[1:L], Γ=Γ[1:L], U=U[1:L, 1:L]), stable=true)
 end

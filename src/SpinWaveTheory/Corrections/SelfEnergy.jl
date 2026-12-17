@@ -97,6 +97,57 @@ function cubic_self_energy(swt::SpinWaveTheory, qpts; η, grid=auto_grid(swt, η
     return reshape(ret, L, size(qpts.qs)...)
 end
 
+"""
+    corrected_dispersion_on_shell(swt::SpinWaveTheory, qpts; η=nothing, grid=nothing,
+                                  tol=0.01, threaded=false, verbose=false)
+
+Magnon energies at strict order ``1/s``, with the same shape as
+[`dispersion`](@ref). Each band ``n`` is shifted by the real part of its
+on-shell self-energy ``Σ_{nn}(ε_n)``. These are the pole positions of
+`:one_loop_on_shell` in [`corrected_intensities`](@ref) up to regularization
+conventions.
+
+If the cubic vertices vanish, then `η` can be omitted, and the static
+corrections will be integrated by adaptive cubature to the relative tolerance
+`tol`. Otherwise, all loop integrals share one uniform `grid`, by default
+[`auto_grid`](@ref) at resolution `η`.
+
+Bands do not mix, except within exactly degenerate subspaces, where the shifts
+are the eigenvalues of the self-energy, as degenerate perturbation theory
+requires. Near an accidental crossing of bands that couple, the result is
+unreliable.
+"""
+function corrected_dispersion_on_shell(swt::SpinWaveTheory, qpts; η=nothing, grid=nothing, tol=0.01,
+                                       threaded=false, verbose=false)
+    check_corrections_supported(swt)
+    qpts = convert(AbstractQPoints, qpts)
+    L = nbands(swt)
+    ret = if cubic_vertex_vanishes(swt, cubic_monomials(swt))
+        terms2 = [hartree_fock_correction(swt; tol, grid).terms2; anisotropy_correction(swt).terms2]
+        table = static_table(swt, terms2)
+        ws = BogoliubovWorkspace(L)
+        H = zeros(ComplexF64, 2L, 2L)
+        stack(qpts.qs) do q
+            k = to_supercell_rlu(swt.sys, q)
+            ε = excitations_supercell!(ws, H, swt, k)
+            M = Diagonal(abs.(ε)) + static_self_energy_matrix(table, k, ws.T)
+            U = degenerate_rotation(ε, M)
+            real(diag(U' * M * U))[1:L]
+        end
+    else
+        isnothing(η) && error("Broadening `η` is required for the cubic self-energy")
+        ol = OneLoop(swt; η, grid=@something(grid, auto_grid(swt, η)))
+        channels = zeros(num_observables(swt.measure), 0)
+        λs = zeros(L, length(qpts.qs))
+        desc = verbose ? "corrected_dispersion_on_shell " : nothing
+        foreach_chunked(Returns(nothing), eachindex(qpts.qs); threaded, warn_blas=true, desc) do _, iq
+            λs[:, iq] = on_shell_poles(SelfEnergy(ol, qpts.qs[iq]; channels)).λ[1:L]
+        end
+        λs
+    end
+    return reshape(ret, L, size(qpts.qs)...)
+end
+
 # Nambu matrix self-energy Σ̂_{mm′}(𝐪, z) of the cubic vertex alone, at the
 # wavevector `q` in RLU and each complex frequency of `zs`, in the convention of
 # the derivation above. Returns an array of size (2L, 2L, length(zs)). The
@@ -473,20 +524,67 @@ function ladder_transform(se::SelfEnergy, zs)
     return (; K, δK0=hermitianpart(δK0), stable)
 end
 
-# The self-energy Σstat + K frozen on the shell of its two legs, ½[K_mn(ε_m) +
-# K_mn(ε_n)], plus the harmonic energies: a frequency-independent Nambu matrix
-# in the quasi-particle basis. It reduces to K_nn(ε_n) on the diagonal and is
-# Hermitian up to its absorptive part. The on-shell poles of
-# `:one_loop_on_shell` diagonalize its particle and hole blocks.
-#
-# The dispersive part of K is moved to the real axis by `static_shift`.
-function on_shell_form(Σ::SelfEnergy)
-    (; ε, η) = Σ
+# The static and cubic self-energy taken on the shell of the harmonic energies,
+# Σ_mn(ε_n), plus the harmonic energies, as the matrix `M` over the 2L Nambu
+# legs. The dispersive part of K is moved to the real axis by `static_shift`.
+# Also returns the decay and source transforms `Kd` and `Ks` over the legs,
+# whose final index n gives the frequency ε_n + iη.
+function on_shell_form(se::SelfEnergy)
+    (; ε, η) = se
     L = length(ε) ÷ 2
-    K = cauchy_transform((Σ.decay, Σ.source), [ε .+ im*η; im*η; 0])
+    p = 1:2L
+    (Kd, Ks) = map(ρ -> cauchy_transform((ρ,), [ε .+ im*η; im*η; 0])[p, p, :], (se.decay, se.source))
+    K = Kd + Ks
     δ = static_shift(K[:, :, 2L+1], K[:, :, 2L+2])
-    Kon = [(K[m, n, m] + K[m, n, n]) / 2 + δ[m, n] for m in 1:2L, n in 1:2L]
-    return Diagonal(abs.(ε)) + Σ.Σstat + Kon
+    M = Diagonal(abs.(ε)) + se.Σstat + [K[m, n, n] + δ[m, n] for m in p, n in p]
+    return (; M, Kd, Ks)
+end
+
+# Unitary R that rotates the basis of the 2L Nambu legs within each exactly
+# degenerate subspace of the harmonic energies `ε`, to diagonalize the Hermitian
+# part of the on-shell form `M` there. This is degenerate perturbation theory at
+# strict order 1/s, and removes the dependence on the arbitrary basis that
+# `bogoliubov!` picks in such a subspace. Bands that are not degenerate do not
+# mix: mixing them, e.g. in the van Vleck form ½[Σ_mn(ε_m) + Σ_mn(ε_n)], would
+# add a fragment of the O(1/s²) terms, which gaps a Goldstone mode wherever
+# symmetry allows it to mix with another band, e.g. on a honeycomb lattice with
+# inequivalent sublattices. Particle and hole legs are never grouped, even at a
+# zero mode. The columns from `eigvecs`, sorted ascending, are reversed so that
+# the corrected energies descend within each group, as |ε| does for both
+# particles and holes in `bogoliubov!`.
+function degenerate_rotation(ε, M)
+    R = Matrix{ComplexF64}(I, size(M))
+    L = length(ε) ÷ 2
+    tol = 1e-8 * maximum(abs, ε)
+    for r in (1:L, L+1:2L), n in r
+        g = [m for m in r if abs(ε[m] - ε[n]) ≤ tol]
+        if length(g) > 1 && first(g) == n
+            R[g, g] = reverse(eigvecs(Hermitian(hermitianpart(M[g, g]))); dims=2)
+        end
+    end
+    return R
+end
+
+# Poles of `:one_loop_on_shell` at strict order 1/s, as in Ref. [3] of
+# `corrected_intensities`, Eq. (35): for each of the 2L Nambu legs, the energy
+# λ_n = |ε_n| + Re Σ_nn(ε_n) and half width Γ_n, in the basis U of
+# `degenerate_rotation`. The width of a particle comes from the decay channel,
+# which resonates at ε_n > 0, and that of a hole from the source channel. Each
+# measure is positive semidefinite, so Γ ≥ 0, and the hole poles are the exact
+# mirror of the particle poles.
+function on_shell_poles(se::SelfEnergy)
+    (; ε, η) = se
+    L = length(ε) ÷ 2
+    (; M, Kd, Ks) = on_shell_form(se)
+    U = degenerate_rotation(ε, M)
+    λ = real(diag(U' * M * U))
+    Γ = [n ≤ L ? -imag(dot(U[:, n], view(Kd, :, :, n), U[:, n])) : imag(dot(U[:, n], view(Ks, :, :, n), U[:, n]))
+         for n in 1:2L]
+    # A band softer than about 2η is not resolved by the loop, and its raw shift
+    # and width can far exceed ε_n. The regulator f → 1 as η → 0 turns them off
+    # there, and departs from 1 by only (2η/ε_n)⁴ elsewhere.
+    f = @. ε^4 / (ε^4 + (2η)^4)
+    return (; λ = @.(abs(ε) + f * (λ - abs(ε))), Γ = f .* Γ, U)
 end
 
 # Correction to a transform K taken at ω + iη, given its values `Kη` at iη and
