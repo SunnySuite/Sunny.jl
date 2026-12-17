@@ -1,0 +1,49 @@
+using Sunny, GLMakie
+@assert pkgversion(Sunny) >= v"0.10.0"
+load_blas_for_threading()
+
+cryst = Crystal(lattice_vectors(1, 1, 10, 90, 90, 90), [[0, 0, 0]])
+s = 1/2
+sys = System(cryst, [1 => Moment(; s, g=1)], :dipole)
+sys = reshape_supercell(sys, [1 1 0; -1 1 0; 0 0 1])
+set_exchange!(sys, 1.0, Bond(1, 1, [1, 0, 0]))
+
+B = 0.85 * 8s
+set_field!(sys, [0, 0, B])
+
+randomize_spins!(sys)
+minimize_energy!(sys)
+plot_spins(sys; ndims=2)
+
+swt = SpinWaveTheory(sys; measure=ssf_trace(sys), regularization=1e-8)
+Sunny.boson_density(swt)
+
+qpts = [[1/2, 0, 0], [1/2, 1/2, 0], [0, 0, 0], [1/2, 0, 0]]
+path = q_space_path(cryst, qpts, 400; labels=["X", "M", "Γ", "X"])
+res0 = intensities_bands(swt, path)
+
+η = 0.02 * B
+disp = Sunny.corrected_dispersion_on_shell(swt, path; η, threaded=true, verbose=true)
+
+fig = Figure(size=(600, 400))
+ax = plot_intensities!(fig[1, 1], res0; title="LSWT with on-shell 1/s correction")
+series!(ax, disp; solid_color=:blue, linestyle=:dash)
+fig
+
+energies = 0:(η/2):1.5B
+function plot_schemes(swt)
+    res0 = intensities_bands(swt, path)
+    res1 = Sunny.corrected_intensities(swt, path, :one_loop; energies, η, threaded=true, verbose=true)
+    res2 = Sunny.corrected_intensities(swt, path, :one_loop_projected; energies, η, threaded=true, verbose=true)
+    fig = Figure(size=(600, 600))
+    ax = plot_intensities!(fig[1, 1], res1; colormap=:magma, colorrange=(0, 0.5), title=":one_loop")
+    series!(ax, res0.disp; solid_color=:cyan, linestyle=:dash)
+    ax = plot_intensities!(fig[2, 1], res2; colormap=:magma, colorrange=(0, 0.5), title=":one_loop_projected")
+    series!(ax, res0.disp; solid_color=:cyan, linestyle=:dash)
+    return fig
+end
+
+plot_schemes(swt)
+
+swt2 = SpinWaveTheory(sys; measure=ssf_trace(sys), regularization=2e-2)
+plot_schemes(swt2)
