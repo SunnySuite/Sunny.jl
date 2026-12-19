@@ -17,8 +17,8 @@
 * Experimental support for spin wave corrections via
   `Sunny.corrected_intensities`. [Tutorial 13](@ref "13. Perturbative
   corrections to spin wave theory") illustrates one-loop corrected intensities
-  for Ba₂FeSi₂O₇. [Tutorial 14](@ref "14. Comparing correction schemes")
-  compares correction schemes.
+  for Ba₂FeSi₂O₇. [Tutorial 14](@ref "14. Comparing one-loop correction
+  schemes") compares correction schemes.
 * Spin wave [`intensities`](@ref) accepts a half-width `η` that imposes
   intrinsic Lorentzian broadening and damps soft-mode intensities.
 * At `kT > 0`, [`intensities`](@ref) yields the correct structure factor at
