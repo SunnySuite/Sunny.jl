@@ -36,7 +36,7 @@ swt = SpinWaveTheory(sys; measure=ssf_trace(sys))
 Sunny.boson_density(swt)
 
 # Calculate and plot the usual linear spin wave theory dispersion. The dashed
-# line shows `Sunny.corrected_dispersion_on_shell`, a strict ``1/s``-order
+# lines show `Sunny.corrected_dispersion_on_shell`, a strict ``1/s``-order
 # correction. The relative smallness of corrections further supports the
 # validity of perturbation theory. Note, however, that on-shell corrections do
 # not capture the relevant physics for this model.
@@ -87,15 +87,14 @@ plot_schemes(swt)
 #
 # The `:one_loop_projected` scheme ensures stability of the dressed magnons, but
 # violates the Ward identities associated with continuous spin-rotation
-# symmetry. In this example the Ward violation is severe and generates spurious
+# symmetry. In this example, the Ward violation is severe and generates spurious
 # intensity around the M point over a wide energy window.
 #
 # A small anisotropy can open a gap and stabilize perturbation theory. Consider
-# an Ising exchange ``Δ S^z S^z``, where ``ẑ`` is perpendicular to the external
-# ``𝐁`` field. This term breaks the remaining spin-rotation symmetry. The
-# choice ``Δ = 0.01 J`` opens a gap of about ``0.15 J``. Observe that the
-# `:one_loop` scheme no longer marks any breakdown and the M-point artifacts of
-# `:one_loop_projected` are significantly reduced.
+# an Ising exchange ``Δ S^z S^z``, where ``ẑ`` is perpendicular to the applied
+# ``𝐁`` field. The choice ``Δ = 0.01 J`` opens a gap of about ``0.15 J``.
+# Observe that the `:one_loop` scheme no longer marks any breakdown, while the
+# M-point artifacts of `:one_loop_projected` are significantly reduced.
 
 Δ = 0.01 * J
 set_exchange!(sys, diagm([J, J, J + Δ]), Bond(1, 1, [1, 0, 0]))
