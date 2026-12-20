@@ -831,7 +831,7 @@ end
     # arbitrary basis for them. Degenerate perturbation theory makes the
     # on-shell shifts those of the bands just off the line, where symmetry
     # labels them. The diagonal in the arbitrary basis was off by 2e-3.
-    let λ(q) = sort(Sunny.corrected_dispersion_on_shell(swt, [q]; η=0.05, grid=(24, 24, 1))[:])
+    let λ(q) = sort(Sunny.corrected_dispersion(swt, [q], :one_loop_on_shell; η=0.05, grid=(24, 24, 1))[:])
         @test λ([0.455, 0, 0]) ≈ λ([0.455, 1e-5, 0]) atol=1e-4
     end
 
@@ -1014,6 +1014,13 @@ end
         @test vertex_scale(swt) < 1e-11
         canted = SpinWaveTheory(square_afm(; field=[1.5, 0, 0]); measure=nothing)
         @test vertex_scale(canted) > 1e-2
+
+        # Without cubic vertices the on-shell poles reduce to the static shifts,
+        # here on the same grid. The static path refuses a canted structure.
+        q = [[0.3, 0.2, 0]]
+        @test Sunny.corrected_dispersion_static(swt, q; grid=(8, 8, 1)) ≈
+              Sunny.corrected_dispersion(swt, q, :one_loop_on_shell; η=0.01, grid=(8, 8, 1)) rtol=1e-8
+        @test_throws "Cubic vertices" Sunny.corrected_dispersion_static(canted, q)
 
         chans = Sunny.corrected_channels(swt, [[0.3, 0.2, 0]], :one_loop; energies=range(0, 12, 121),
                                          η=0.2, grid=(8, 8, 1))

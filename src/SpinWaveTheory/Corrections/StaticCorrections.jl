@@ -687,3 +687,44 @@ function static_self_energy_matrix(table::QuadraticTable, q_supercell, T)
     accum_table!(δH, table, q_supercell)
     return T' * δH * T
 end
+
+"""
+    corrected_dispersion_static(swt::SpinWaveTheory, qpts; tol=0.01, grid=nothing)
+
+Corrected magnon energies, with the same shape as [`dispersion`](@ref), for a
+structure without cubic vertices. Each band is shifted at strict order ``1/s``
+by the static self-energy: the mean field of [`hartree_fock_correction`](@ref)
+and the [`anisotropy_correction`](@ref).
+
+Bands do not mix, except within exactly degenerate subspaces, where the shifts
+are the eigenvalues of the self-energy, as degenerate perturbation theory
+requires. Near an accidental crossing of bands that couple, the result is
+unreliable.
+
+Integration over the Brillouin zone is by adaptive cubature to the relative
+tolerance `tol`, or on a uniform `grid` if specified. In a fit, a fixed `grid`
+keeps the result smooth in the model parameters, whereas adaptive cubature can
+jump at the scale of `tol` as its subdivision of the zone changes.
+
+If the cubic vertices do not vanish, e.g. for noncollinear order in `:dipole`
+mode, use the slower but more general [`corrected_dispersion`](@ref).
+"""
+function corrected_dispersion_static(swt::SpinWaveTheory, qpts; tol=0.01, grid=nothing)
+    check_corrections_supported(swt)
+    cubic_vertex_vanishes(swt, cubic_monomials(swt)) ||
+        error("Cubic vertices are present; use `corrected_dispersion` instead")
+    qpts = convert(AbstractQPoints, qpts)
+    L = nbands(swt)
+    terms2 = [hartree_fock_correction(swt; tol, grid).terms2; anisotropy_correction(swt).terms2]
+    table = static_table(swt, terms2)
+    ws = BogoliubovWorkspace(L)
+    H = zeros(ComplexF64, 2L, 2L)
+    ret = stack(qpts.qs) do q
+        k = to_supercell_rlu(swt.sys, q)
+        ε = excitations_supercell!(ws, H, swt, k)
+        M = Diagonal(abs.(ε)) + static_self_energy_matrix(table, k, ws.T)
+        U = degenerate_rotation(ε, M)
+        real(diag(U' * M * U))[1:L]
+    end
+    return reshape(ret, L, size(qpts.qs)...)
+end

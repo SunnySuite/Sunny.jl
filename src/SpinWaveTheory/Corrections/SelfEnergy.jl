@@ -98,54 +98,38 @@ function cubic_self_energy(swt::SpinWaveTheory, qpts; η, grid=auto_grid(swt, η
 end
 
 """
-    corrected_dispersion_on_shell(swt::SpinWaveTheory, qpts; η=nothing, grid=nothing,
-                                  tol=0.01, threaded=false, verbose=false)
+    corrected_dispersion(swt::SpinWaveTheory, qpts, scheme; η, grid=auto_grid(swt, η),
+                         threaded=false, verbose=false)
 
-Magnon energies at strict order ``1/s``, with the same shape as
-[`dispersion`](@ref). Each band ``n`` is shifted by the real part of its
-on-shell self-energy ``Σ_{nn}(ε_n)``. These are the pole positions of
-`:one_loop_on_shell` in [`corrected_intensities`](@ref) up to regularization
-conventions.
-
-If the cubic vertices vanish, then `η` can be omitted, and the static
-corrections will be integrated by adaptive cubature to the relative tolerance
-`tol`. Otherwise, all loop integrals share one uniform `grid`, by default
-[`auto_grid`](@ref) at resolution `η`.
+Corrected magnon energies, with the same shape as [`dispersion`](@ref). These
+are the dressed poles of [`corrected_intensities`](@ref) with the same settings.
+Only the `:one_loop_on_shell` scheme is currently supported, which shifts each
+band ``n`` at strict order ``1/s`` by the real part of its on-shell self-energy
+``Σ_{nn}(ε_n)``.
 
 Bands do not mix, except within exactly degenerate subspaces, where the shifts
 are the eigenvalues of the self-energy, as degenerate perturbation theory
 requires. Near an accidental crossing of bands that couple, the result is
 unreliable.
+
+For a structure without cubic vertices, e.g. collinear order in `:dipole` mode,
+use instead [`corrected_dispersion_static`](@ref). It gives the same shifts
+without the need for `η`, and can be orders of magnitude faster.
 """
-function corrected_dispersion_on_shell(swt::SpinWaveTheory, qpts; η=nothing, grid=nothing, tol=0.01,
-                                       threaded=false, verbose=false)
-    check_corrections_supported(swt)
+function corrected_dispersion(swt::SpinWaveTheory, qpts, scheme; η, grid=auto_grid(swt, η),
+                              threaded=false, verbose=false)
+    scheme == :one_loop_on_shell ||
+        error("Scheme `:one_loop_on_shell` is currently required; consider the more general `corrected_intensities`")
     qpts = convert(AbstractQPoints, qpts)
     L = nbands(swt)
-    ret = if cubic_vertex_vanishes(swt, cubic_monomials(swt))
-        terms2 = [hartree_fock_correction(swt; tol, grid).terms2; anisotropy_correction(swt).terms2]
-        table = static_table(swt, terms2)
-        ws = BogoliubovWorkspace(L)
-        H = zeros(ComplexF64, 2L, 2L)
-        stack(qpts.qs) do q
-            k = to_supercell_rlu(swt.sys, q)
-            ε = excitations_supercell!(ws, H, swt, k)
-            M = Diagonal(abs.(ε)) + static_self_energy_matrix(table, k, ws.T)
-            U = degenerate_rotation(ε, M)
-            real(diag(U' * M * U))[1:L]
-        end
-    else
-        isnothing(η) && error("Broadening `η` is required for the cubic self-energy")
-        ol = OneLoop(swt; η, grid=@something(grid, auto_grid(swt, η)))
-        channels = zeros(num_observables(swt.measure), 0)
-        λs = zeros(L, length(qpts.qs))
-        desc = verbose ? "corrected_dispersion_on_shell " : nothing
-        foreach_chunked(Returns(nothing), eachindex(qpts.qs); threaded, warn_blas=true, desc) do _, iq
-            λs[:, iq] = on_shell_poles(SelfEnergy(ol, qpts.qs[iq]; channels)).λ[1:L]
-        end
-        λs
+    ol = OneLoop(swt; η, grid)
+    channels = zeros(num_observables(swt.measure), 0)
+    λs = zeros(L, length(qpts.qs))
+    desc = verbose ? "corrected_dispersion " : nothing
+    foreach_chunked(Returns(nothing), eachindex(qpts.qs); threaded, warn_blas=true, desc) do _, iq
+        λs[:, iq] = on_shell_poles(SelfEnergy(ol, qpts.qs[iq]; channels)).λ[1:L]
     end
-    return reshape(ret, L, size(qpts.qs)...)
+    return reshape(λs, L, size(qpts.qs)...)
 end
 
 # Nambu matrix self-energy Σ̂_{mm′}(𝐪, z) of the cubic vertex alone, at the

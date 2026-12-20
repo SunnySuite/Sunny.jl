@@ -36,17 +36,17 @@ swt = SpinWaveTheory(sys; measure=ssf_trace(sys))
 Sunny.boson_density(swt)
 
 # Calculate and plot the usual linear spin wave theory dispersion. The dashed
-# lines show `Sunny.corrected_dispersion_on_shell`, a strict ``1/s``-order
+# lines show `Sunny.corrected_dispersion` with its on-shell (strict ``1/s``)
 # correction. The relative smallness of corrections further supports the
 # validity of perturbation theory. Note, however, that on-shell corrections do
 # not capture the relevant physics for this model.
 
-qpts = [[1/2, 0, 0], [1/2, 1/2, 0], [0, 0, 0], [1/2, 0, 0]]
-path = q_space_path(cryst, qpts, 400; labels=["X", "M", "Γ", "X"])
+qpts = [[0, 1/2, 0], [0, 0, 0], [1/2, 1/2, 0], [1/2, 0, 0]]
+path = q_space_path(cryst, qpts, 400; labels=["X′", "Γ", "M", "X"])
 res0 = intensities_bands(swt, path)
 
 η = 0.02 * B
-disp = Sunny.corrected_dispersion_on_shell(swt, path; η, threaded=true, verbose=true)
+disp = Sunny.corrected_dispersion(swt, path, :one_loop_on_shell; η, threaded=true, verbose=true)
 
 fig = Figure(size=(600, 400))
 ax = plot_intensities!(fig[1, 1], res0; title="LSWT with on-shell 1/s correction")
@@ -54,10 +54,9 @@ series!(ax, disp; solid_color=:blue, linestyle=:dash)
 fig
 
 # To capture the physical splitting of the magnon band, it is necessary to
-# calculate `Sunny.corrected_intensities` with an "off shell" resummation
-# scheme. Sunny's `:one_loop` is the recommended default. It applies the Dyson
-# equation to the complete self-energy at one-loop order, including anomalous
-# terms.
+# calculate `Sunny.corrected_intensities` with an off-shell resummation scheme.
+# Sunny's `:one_loop` is the recommended default. It applies the Dyson equation
+# to the complete self-energy at one-loop order, including anomalous terms.
 #
 # A historical alternative is `:one_loop_projected`, which applies the Dyson
 # equation only after projecting the self energy to the particle block. This
@@ -88,7 +87,8 @@ plot_schemes(swt)
 # The `:one_loop_projected` scheme ensures stability of the dressed magnons, but
 # violates the Ward identities associated with continuous spin-rotation
 # symmetry. In this example, the Ward violation is severe and generates spurious
-# intensity around the M point over a wide energy window.
+# intensity around the M point over a wide energy window. The same phenomenon
+# appeared in Fig. 6 of Fuhrman et al.
 #
 # A small anisotropy can open a gap and stabilize perturbation theory. Consider
 # an Ising exchange ``Δ S^z S^z``, where ``ẑ`` is perpendicular to the applied
