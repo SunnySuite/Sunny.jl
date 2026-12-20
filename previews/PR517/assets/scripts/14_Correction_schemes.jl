@@ -19,12 +19,12 @@ plot_spins(sys; ndims=2)
 swt = SpinWaveTheory(sys; measure=ssf_trace(sys))
 Sunny.boson_density(swt)
 
-qpts = [[1/2, 0, 0], [1/2, 1/2, 0], [0, 0, 0], [1/2, 0, 0]]
-path = q_space_path(cryst, qpts, 400; labels=["X", "M", "Γ", "X"])
+qpts = [[0, 1/2, 0], [0, 0, 0], [1/2, 1/2, 0], [1/2, 0, 0]]
+path = q_space_path(cryst, qpts, 400; labels=["X′", "Γ", "M", "X"])
 res0 = intensities_bands(swt, path)
 
 η = 0.02 * B
-disp = Sunny.corrected_dispersion_on_shell(swt, path; η, threaded=true, verbose=true)
+disp = Sunny.corrected_dispersion(swt, path, :one_loop_on_shell; η, threaded=true, verbose=true)
 
 fig = Figure(size=(600, 400))
 ax = plot_intensities!(fig[1, 1], res0; title="LSWT with on-shell 1/s correction")
