@@ -406,10 +406,10 @@ excitations!(ws::BogoliubovWorkspace, H, swt::SpinWaveTheory, q) =
 # energy minimum; for a corrected Gaussian vacuum, the correction is to blame.
 function excitations_supercell!(ws::BogoliubovWorkspace, H, swt::SpinWaveTheory, q_supercell)
     hamiltonian_matrix!(H, swt, q_supercell)
-    return bogoliubov_or_throw!(ws, H) do
+    return @something try_bogoliubov!(ws, H) begin
         q = vec3_to_string(from_supercell_rlu(swt.sys, q_supercell))
-        isempty(swt.vacuum.correction) ? "Not an energy-minimum; wavevector q = $q unstable" :
-            "The corrected vacuum is not positive definite at wavevector q = $q"
+        throw(InstabilityError(isempty(swt.vacuum.correction) ? "Not an energy-minimum; wavevector q = $q unstable" :
+                                   "The corrected vacuum is not positive definite at wavevector q = $q"))
     end
 end
 

@@ -1,6 +1,6 @@
 import LinearAlgebra: BlasInt
 
-# Storage for `bogoliubov!`, holding the transformation `T` and energies `ε`
+# Storage for `try_bogoliubov!`, holding the transformation `T` and energies `ε`
 # that it produces, together with the LAPACK scratch space that `eigen!` would
 # otherwise allocate on every call.
 struct BogoliubovWorkspace
@@ -27,7 +27,8 @@ end
 # allowing for anomalous terms. The general procedure derives from Colpa,
 # Physica A, 93A, 327-353 (1978). Overwrites data in H. The returned energies
 # alias `ws.ε`, and so are valid only until the next call on the same workspace.
-function bogoliubov!(ws::BogoliubovWorkspace, H::Matrix{ComplexF64})
+# Returns `nothing` if H is not positive definite.
+function try_bogoliubov!(ws::BogoliubovWorkspace, H::Matrix{ComplexF64})
     (; T, ε, Tscr, εscr, work, rwork, iwork, info) = ws
     n = size(T, 1)
     L = div(n, 2)
@@ -54,7 +55,7 @@ function bogoliubov!(ws::BogoliubovWorkspace, H::Matrix{ComplexF64})
           1, 'V', 'U', n, T, n, H, n, ε, work, length(work), rwork,
           length(rwork), iwork, length(iwork), info, 1, 1)
     info[] < 0 && throw(ArgumentError("Invalid argument #$(-info[]) to LAPACK zhegvd"))
-    info[] > 0 && throw(PosDefException(info[]))
+    info[] > 0 && return nothing
 
     # By Sylvester's theorem, "inertia" (sign signature) is invariant under a
     # congruence transform Ĩ → √H Ĩ √H, so exactly L of the λ are negative. LAPACK
@@ -96,25 +97,11 @@ function bogoliubov!(ws::BogoliubovWorkspace, H::Matrix{ComplexF64})
     return ε
 end
 
-# Like `bogoliubov!`, but a Hamiltonian that is not positive definite throws an
-# `InstabilityError` with the message `msg()`, built only on failure
-function bogoliubov_or_throw!(msg, ws::BogoliubovWorkspace, H::Matrix{ComplexF64})
-    try
-        return bogoliubov!(ws, H)
-    catch err
-        err isa PosDefException || rethrow()
-        rethrow(InstabilityError(msg()))
-    end
+# Variant of `try_bogoliubov!` for callers outside a hot loop. Allocates a
+# workspace per call, returns freshly allocated `(; T, ε)`, and throws an
+# `InstabilityError` if H is not positive definite.
+function bogoliubov(H::AbstractMatrix)
+    ws = BogoliubovWorkspace(div(size(H, 1), 2))
+    isnothing(try_bogoliubov!(ws, Matrix{ComplexF64}(H))) && throw(InstabilityError("Quadratic Hamiltonian not positive definite"))
+    return (; ws.T, ws.ε)
 end
-
-# Variant for callers outside a hot loop, which allocates a workspace per call. Unlike
-# the method above, the returned energies are freshly allocated, and so remain valid.
-function bogoliubov!(T::Matrix{ComplexF64}, H::Matrix{ComplexF64})
-    L = div(size(H, 1), 2)
-    @assert size(T) == size(H) == (2L, 2L)
-    ws = BogoliubovWorkspace(L)
-    bogoliubov!(ws, H)
-    copyto!(T, ws.T)
-    return ws.ε
-end
-

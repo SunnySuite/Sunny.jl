@@ -108,7 +108,7 @@ end
 # Bogoliubov transform of branch s at wavevector q, in the workspace `ws`
 function excitations!(ws::BogoliubovWorkspace, H, sswt::SpinWaveTheorySpiral, q; branch)
     hamiltonian_matrix!(H, sswt, to_supercell_rlu(sswt.sys, q); branch)
-    return bogoliubov_or_throw!(() -> "Not an energy-minimum; wavevector q = $(vec3_to_string(q)) unstable.", ws, H)
+    return @something try_bogoliubov!(ws, H) throw(InstabilityError("Not an energy-minimum; wavevector q = $(vec3_to_string(q)) unstable."))
 end
 
 function excitations(sswt::SpinWaveTheorySpiral, q; branch)

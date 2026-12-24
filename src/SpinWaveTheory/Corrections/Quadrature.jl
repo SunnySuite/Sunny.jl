@@ -102,12 +102,13 @@ function LoopGrid(dims::NTuple{3, Integer}, q_supercell=zero(Vec3))
     return LoopGrid(ps, wts, prod(dims))
 end
 
-# The loop over `grid` shared by every frequency-dependent integral. Calls `f(𝐩,
-# w, T1, T2, ε1, ε2)` once per wavevector 𝐩 of `grid`, where T1 = T(𝐩) and T2 =
-# T(𝐪-𝐩) diagonalize the vacuum at the two magnon lines being paired, ε1, ε2 are
-# the signed energies that `bogoliubov!` returns with them, and `w` is the
-# multiplicity by which the contribution is to be scaled. All of the arrays are
-# overwritten on each iteration, so `f` must consume them before returning.
+# The loop over `grid` shared by every frequency-dependent integral. Calls
+# `f(𝐩, w, T1, T2, ε1, ε2)` once per wavevector 𝐩 of `grid`, where T1 = T(𝐩)
+# and T2 = T(𝐪-𝐩) diagonalize the vacuum at the two magnon lines being paired,
+# ε1, ε2 are the signed energies that `try_bogoliubov!` returns with them, and
+# `w` is the multiplicity by which the contribution is to be scaled. All of the
+# arrays are overwritten on each iteration, so `f` must consume them before
+# returning.
 function foreach_magnon_pair(f, swt::SpinWaveTheory, q_supercell, grid::LoopGrid)
     L = nbands(swt)
     H = zeros(ComplexF64, 2L, 2L)

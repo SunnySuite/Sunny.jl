@@ -5,7 +5,7 @@
 #     H = E_cl + H₁ + H₂ + H₃ + H₄ + …,
 #
 # where Hₙ collects the n-boson terms and scales as s^(2-n/2). At a classical
-# energy minimum H₁ vanishes. LSWT retains H₂ only, which `bogoliubov!`
+# energy minimum H₁ vanishes. LSWT retains H₂ only, which `try_bogoliubov!`
 # diagonalizes into quasi-particle modes α, α† with energies ε. Relative to
 # LSWT, both H₄ (at first order) and H₃ (at second order) contribute at O(1/s).
 #
@@ -23,21 +23,21 @@
 # eigenvectors at `-q` (see `excitations!`), so a band index ranging over the
 # full Nambu space `1:2L` reaches both channels at once.
 #
-# `bogoliubov!` fixes the phase of each band independently, so nothing ties the
-# eigenvectors of one call to those of another, and degenerate bands may even
-# get different bases. Every expression that combines amplitudes is therefore
-# built from a single diagonalization per wavevector. Where T(-𝐪) is needed
-# alongside T(𝐪), it comes from the exact Nambu symmetry P H(𝐪)ᵗ P = H(-𝐪),
-# with P the swap a ↦ nambu_conj(a, L), rather than from a second call. The
-# symmetry follows from H22(𝐪) = H11(-𝐪)ᵗ and H12(𝐪) = H12(-𝐪)ᵗ.
+# `try_bogoliubov!` fixes the phase of each band independently, so nothing ties
+# the eigenvectors of one call to those of another, and degenerate bands may
+# even get different bases. Every expression that combines amplitudes is
+# therefore built from a single diagonalization per wavevector. Where T(-𝐪) is
+# needed alongside T(𝐪), it comes from the exact Nambu symmetry P H(𝐪)ᵗ P =
+# H(-𝐪), with P the swap a ↦ nambu_conj(a, L), rather than from a second call.
+# The symmetry follows from H22(𝐪) = H11(-𝐪)ᵗ and H12(𝐪) = H12(-𝐪)ᵗ.
 #
 # The expansion is about the Gaussian state of `swt`, its vacuum; see Vacuum.jl.
 # Static corrections are contractions in it (StaticCorrections.jl), a modified
 # vacuum replaces the harmonic one (ModifiedVacuum.jl), the cubic vertex gives a
 # frequency-dependent self-energy (SelfEnergy.jl), and CorrectedIntensities.jl
-# resums both into the structure factor. The test suite
-# certifies every term by comparing to exact diagonalization of a cluster with
-# anisotropic interactions and readouts.
+# resums both into the structure factor. The test suite certifies every term by
+# comparing to exact diagonalization of a cluster with anisotropic interactions
+# and readouts.
 #
 #     Vacuum       to_one_step_vacuum, to_self_consistent_vacuum
 #     Spectra      corrected_intensities, dressed_poles_on_shell

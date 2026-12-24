@@ -39,15 +39,8 @@
 
     # Bogoliubov transformations at each of the given wavevectors, each
     # diagonalized independently, and the vertex they contract to.
-    function bogoliubov_matrices(swt, qs)
-        L = Sunny.nbands(swt)
-        H = zeros(ComplexF64, 2L, 2L)
-        return map(qs) do q
-            T = zeros(ComplexF64, 2L, 2L)
-            Sunny.hamiltonian_matrix!(H, swt, q)
-            Sunny.bogoliubov!(T, H)
-            return T
-        end
+    bogoliubov_matrices(swt, qs) = map(qs) do q
+        Sunny.bogoliubov(Sunny.hamiltonian_matrix(swt, q)).T
     end
     vertex(swt, terms, qs) = Sunny.vertex!(zeros(ComplexF64, ntuple(_ -> 2Sunny.nbands(swt), length(qs))),
                                            terms, qs, bogoliubov_matrices(swt, qs))
@@ -469,7 +462,7 @@ end
 
         # Hermiticity of the underlying operator implies U(-𝐤; n̄) = conj(U(𝐤;
         # n)), where n̄ = n + L exchanges creation and annihilation. Only the
-        # magnitudes are compared, because `bogoliubov!` fixes the phase of each
+        # magnitudes are compared, because `bogoliubov` fixes the phase of each
         # band independently at 𝐤 and -𝐤.
         Um = vertex(swt, terms, ntuple(t -> -qs[t], K))
         bar(n) = mod1(n + L, 2L)
@@ -754,8 +747,7 @@ end
     H3 = H3raw - H3mf
 
     τ₃ = Diagonal([ones(L); -ones(L)])
-    T0 = zeros(ComplexF64, 2L, 2L)
-    ε = copy(Sunny.bogoliubov!(T0, H))
+    T0, ε = Sunny.bogoliubov(H)
 
     # The whole Nambu matrix of the cubic self-energy, against the exact
     # retarded Green function. This fixes the off-diagonal elements, which mix
@@ -764,7 +756,7 @@ end
     # off-diagonal ones: a collinear structure has Σ̂ = 0 outright, and the
     # branches of a spiral or an umbrella live in momentum sectors that the
     # cubic vertex cannot mix, so Σ̂ is diagonal there too. They are also the
-    # one part of Σ̂ sensitive to the per-band phase that `bogoliubov!` fixes
+    # one part of Σ̂ sensitive to the per-band phase that `bogoliubov` fixes
     # independently; leaving it free corrupts them by 70%, two orders of
     # magnitude above this tolerance.
     ωs = [0.5 + 0.3im, -1.1 + 0.25im]
@@ -1069,14 +1061,15 @@ end
     # ---- The tadpole sourced by an anisotropy alone ----
 
     # An onsite anisotropy sources the tadpole on its own, because the quantum
-    # correction δE₀ that the sub-leading words make to the classical energy depends
-    # on the direction of the moment. The linear monomial that the tadpole adds
-    # to its source ℓ must therefore be the gradient of δE₀. Displacing the boson by v
-    # tilts the moment to (Sˣ, Sʸ) = σ(Re v, Im v) in the local frame, and a linear term
-    # c b† + h.c. contributes 2 Re(c v̄), so the gradient is 2(Re c, Im c)/σ. The
-    # identity relates the words of one operator in a rotated frame, so it holds
-    # separately at every order in 1/s; both sides are read off at the same order,
-    # making it exact rather than asymptotic.
+    # correction δE₀ that the sub-leading words make to the classical energy
+    # depends on the direction of the moment. The linear monomial that the
+    # tadpole adds to its source ℓ must therefore be the gradient of δE₀.
+    # Displacing the boson by v tilts the moment to (Sˣ, Sʸ) = σ(Re v, Im v) in
+    # the local frame, and a linear term c b† + h.c. contributes 2 Re(c v̄), so
+    # the gradient is 2(Re c, Im c)/σ. The identity relates the words of one
+    # operator in a rotated frame, so it holds separately at every order in 1/s;
+    # both sides are read off at the same order, making it exact rather than
+    # asymptotic.
     function anisotropic_site(n)
         cryst = Crystal(lattice_vectors(1, 1.1, 1.3, 88, 92, 95), [[0, 0, 0]], 1)
         sys = System(cryst, [1 => Moment(s=3, g=1)], :dipole_uncorrected)
@@ -1088,8 +1081,8 @@ end
     swt = anisotropic_site([0.3, 0.5, 0.8])
     Rloc = swt.vacuum.frames[1]
     δE₀(n) = real(Sunny.wick_expectation(Sunny.lswt_correction_monomials(anisotropic_site(n), Val{0}()), nothing, nothing))
-    # Tilting n by t along a transverse axis of the local frame moves that component of
-    # the dipole by s t, to first order
+    # Tilting n by t along a transverse axis of the local frame moves that
+    # component of the dipole by s t, to first order
     grad = [(δE₀(normalize(Rloc[:, 3] + 1e-5*Rloc[:, k])) - δE₀(normalize(Rloc[:, 3] - 1e-5*Rloc[:, k]))) / (2e-5 * 3)
             for k in 1:2]
     terms1 = Sunny.lswt_correction_monomials(swt, Val{1}())
@@ -1099,15 +1092,16 @@ end
 
     # ---- The mean-field operator, and its two consumers ----
 
-    # On the canted structure, whose bonds connect distinct cells, `accum_quadratic!`
-    # must agree with the phase convention of `vertex!`, which the exact-diagonalization
-    # tests check independently. Contracting a quadratic monomial list at momenta
-    # (𝐪, -𝐪) gives U₂ with Σ U₂[n₁,n₂] y_𝐪[n₁] y_{-𝐪}[n₂], whereas `accum_quadratic!`
-    # produces H with (1/2) x†_𝐪 H x_𝐪 = (1/2) y†_𝐪 T†HT y_𝐪. Using y_𝐪[m]† = y_{-𝐪}[m̄],
-    # the two agree once the latter is symmetrized over its slots. The Bogoliubov matrix
-    # at -𝐪 is built from the one at 𝐪, via T_{-𝐪}[a,m] = conj(T_𝐪[ā,m̄]), because
-    # `bogoliubov!` fixes the phase of each band independently and only a consistent
-    # pair of matrices can be compared.
+    # On the canted structure, whose bonds connect distinct cells,
+    # `accum_quadratic!` must agree with the phase convention of `vertex!`,
+    # which the exact-diagonalization tests check independently. Contracting a
+    # quadratic monomial list at momenta (𝐪, -𝐪) gives U₂ with Σ U₂[n₁,n₂]
+    # y_𝐪[n₁] y_{-𝐪}[n₂], whereas `accum_quadratic!` produces H with (1/2)
+    # x†_𝐪 H x_𝐪 = (1/2) y†_𝐪 T†HT y_𝐪. Using y_𝐪[m]† = y_{-𝐪}[m̄], the
+    # two agree once the latter is symmetrized over its slots. The Bogoliubov
+    # matrix at -𝐪 is built from the one at 𝐪, via T_{-𝐪}[a,m] =
+    # conj(T_𝐪[ā,m̄]), because `bogoliubov` fixes the phase of each band
+    # independently and only a consistent pair of matrices can be compared.
     swt = SpinWaveTheory(canted_square(1, 3); measure=nothing)
     L = Sunny.nbands(swt)
     terms2 = Sunny.mean_field_correction(swt, Sunny.quartic_monomials(swt), Sunny.contractions(swt, tol))
@@ -1118,10 +1112,7 @@ end
         return H
     end
     let q = Sunny.Vec3(0.23, -0.41, 0.17)
-        Hq = zeros(ComplexF64, 2L, 2L)
-        T = zeros(ComplexF64, 2L, 2L)
-        Sunny.hamiltonian_matrix!(Hq, swt, q)
-        Sunny.bogoliubov!(T, Hq)
+        T = Sunny.bogoliubov(Sunny.hamiltonian_matrix(swt, q)).T
         Tm = [conj(T[bar(a), bar(m)]) for a in 1:2L, m in 1:2L]
         U = Sunny.vertex!(zeros(ComplexF64, 2L, 2L), terms2, (q, -q), (T, Tm))
         A = T' * mean_field_matrix(q) * T / 2

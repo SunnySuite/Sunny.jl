@@ -437,7 +437,7 @@ end
     # vacuum, whose relaxation of the coherent states in mode :SUN must reach
     # the relaxed dipoles.
     #
-    # Only gauge-invariant output may be compared. `bogoliubov!` fixes the phase
+    # Only gauge-invariant output may be compared. `bogoliubov` fixes the phase
     # of each band independently, and the dipole `local_frames` puts a
     # deliberate rotation into each local frame, so the vertex tensors, the
     # Bogoliubov matrices and the Hamiltonian matrices themselves all differ
@@ -619,7 +619,7 @@ end
     @test poles[3].widths[3] ≈ poles[2].widths[3] / 2 rtol=0.01
     @test poles[3].widths[1] / poles[2].widths[1] > 0.85
 
-    # Along Γ–M two folded bands are degenerate, and `bogoliubov!` picks an
+    # Along Γ–M two folded bands are degenerate, and `bogoliubov` picks an
     # arbitrary basis for them. Degenerate perturbation theory makes the
     # on-shell shifts those of the bands just off the line, where symmetry
     # labels them. The diagonal in the arbitrary basis was off by 2e-3.
@@ -690,7 +690,7 @@ end
     # cannot connect, as do those of the umbrella that a field along z produces.
     # Only the exact-diagonalization cluster of the derivation tier constrains
     # them otherwise. They are also the one part of Σ̂ sensitive to the per-band
-    # phase that `bogoliubov!` fixes independently, since a gauge conjugation Σ̂
+    # phase that `bogoliubov` fixes independently, since a gauge conjugation Σ̂
     # → DΣ̂D† with D diagonal and unitary leaves the eigenvalues of the Dyson
     # denominator alone, and with them the poles, and leaves τ₃Σ̂ Hermitian;
     # only the contraction against the observable amplitudes T'u sees it.

@@ -5,15 +5,15 @@
 # complex, its imaginary part describing decay into the two-magnon continuum.
 #
 # The end of this file assembles the full one-loop self-energy: `OneLoop` holds
-# what is common to all 𝐪, and `SelfEnergy` the static and cubic parts at one 𝐪,
-# as the Dyson equation of CorrectedIntensities.jl uses them. Its poles at strict
-# order 1/s are `dressed_poles_on_shell`.
+# what is common to all 𝐪, and `SelfEnergy` the static and cubic parts at one
+# 𝐪, as the Dyson equation of CorrectedIntensities.jl uses them. Its poles at
+# strict order 1/s are `dressed_poles_on_shell`.
 #
 # Both channels there come from one contraction of H₃ at the momenta (𝐩, 𝐤-𝐩,
 # -𝐤). The third slot carries the Nambu index L+n, creating the external magnon
 # of band n at 𝐤; the first two carry indices a, b over the full Nambu space
 # and so describe both internal lines at once. Writing ε_𝐩 for the 2L energies
-# from `bogoliubov!`, an index a ≤ L selects a forward-propagating line of
+# from `try_bogoliubov!`, an index a ≤ L selects a forward-propagating line of
 # energy ε_𝐩[a] > 0 while a > L selects a backward one, of energy -ε_𝐩[a] > 0.
 # The denominator ω - ε_𝐩[a] - ε_{𝐤-𝐩}[b] is therefore the decay denominator
 # in the first case and the source denominator in the second, the only remaining
@@ -389,14 +389,14 @@ end
 # degenerate subspace of the harmonic energies `ε`, to diagonalize the Hermitian
 # part of the on-shell form `M` there. This is degenerate perturbation theory at
 # strict order 1/s, and removes the dependence on the arbitrary basis that
-# `bogoliubov!` picks in such a subspace. Bands that are not degenerate do not
-# mix: mixing them, e.g. in the van Vleck form ½[Σ_mn(ε_m) + Σ_mn(ε_n)], would
-# add a fragment of the O(1/s²) terms, which gaps a Goldstone mode wherever
-# symmetry allows it to mix with another band, e.g. on a honeycomb lattice with
-# inequivalent sublattices. Particle and hole legs are never grouped, even at a
-# zero mode. The columns from `eigvecs`, sorted ascending, are reversed so that
-# the corrected energies descend within each group, as |ε| does for both
-# particles and holes in `bogoliubov!`.
+# `try_bogoliubov!` picks in such a subspace. Bands that are not degenerate do
+# not mix: mixing them, e.g. in the van Vleck form ½[Σ_mn(ε_m) + Σ_mn(ε_n)],
+# would add a fragment of the O(1/s²) terms, which gaps a Goldstone mode
+# wherever symmetry allows it to mix with another band, e.g. on a honeycomb
+# lattice with inequivalent sublattices. Particle and hole legs are never
+# grouped, even at a zero mode. The columns from `eigvecs`, sorted ascending,
+# are reversed so that the corrected energies descend within each group, as |ε|
+# does for both particles and holes in `try_bogoliubov!`.
 function degenerate_rotation(ε, M)
     R = Matrix{ComplexF64}(I, size(M))
     L = length(ε) ÷ 2

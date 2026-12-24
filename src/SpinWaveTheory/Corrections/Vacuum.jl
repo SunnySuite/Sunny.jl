@@ -124,25 +124,22 @@ contractions(swt::SpinWaveTheory; tol, grid) = contractions(swt, static_quadratu
 
 # Columns U of the quasi-particle annihilators of the vacuum at `q_supercell`,
 # normalized as U†ĨU = 1, which fix its correlations ⟨x x†⟩ = UU†. Normally
-# these are the particle columns of `bogoliubov!`. A quadratic Hamiltonian that
-# is not positive definite has no ground state, but if its frequencies are real
-# and each mode has a definite sign of the para-norm t†Ĩt, its positive-norm
-# modes still define a Gaussian state, annihilated by every quasi-particle. One
-# or more of them then has negative energy. This occurs for a structure that
-# quantum fluctuations select from a classically degenerate family (order by
-# disorder), e.g. the up-up-down plateau of the Heisenberg triangular AFM. It is
-# the zeroth order about which the mean field is computed, and for a family
-# related by a symmetry of the quadratic Hamiltonian it is the vacuum of every
-# member. A complex frequency, or a mode of null para-norm, is a dynamical
-# instability, and no vacuum exists.
+# these are the particle columns of `try_bogoliubov!`. A quadratic Hamiltonian
+# that is not positive definite has no ground state, but if its frequencies are
+# real and each mode has a definite sign of the para-norm t†Ĩt, its
+# positive-norm modes still define a Gaussian state, annihilated by every
+# quasi-particle. One or more of them then has negative energy. This occurs for
+# a structure that quantum fluctuations select from a classically degenerate
+# family (order by disorder), e.g. the up-up-down plateau of the Heisenberg
+# triangular AFM. It is the zeroth order about which the mean field is computed,
+# and for a family related by a symmetry of the quadratic Hamiltonian it is the
+# vacuum of every member. A complex frequency, or a mode of null para-norm, is a
+# dynamical instability, and no vacuum exists.
 function vacuum_modes!(ws::BogoliubovWorkspace, H, swt::SpinWaveTheory, q_supercell)
     L = nbands(swt)
-    try
-        excitations_supercell!(ws, H, swt, q_supercell)
-        return view(ws.T, :, 1:L)
-    catch err
-        err isa InstabilityError || rethrow()
-    end
+    hamiltonian_matrix!(H, swt, q_supercell)
+    isnothing(try_bogoliubov!(ws, H)) || return view(ws.T, :, 1:L)
+    # `try_bogoliubov!` overwrote H
     hamiltonian_matrix!(H, swt, q_supercell)
     Ĩ = Diagonal([ones(L); -ones(L)])
     (λ, V) = eigen(Ĩ * H; sortby=real)

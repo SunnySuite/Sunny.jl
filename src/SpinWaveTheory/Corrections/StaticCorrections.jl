@@ -45,12 +45,12 @@ function StaticExpansion(swt::SpinWaveTheory; tol=0.01, grid=nothing)
     terms4 = quartic_monomials(swt)
 
     # The tadpole. The shift of the structure by zero-point fluctuations is
-    # realized as a uniform displacement of the bosons, b_{i,𝐫} → b_{i,𝐫} + v_i,
-    # rather than as a rotation of the dipoles. The two agree at first order,
-    # since ⟨S⁺_i⟩ = σ_i v_i tilts the moment, but only the displacement keeps
-    # every calculation at the classical minimum: away from it H₁ no longer
-    # vanishes and H₂ is not positive definite near 𝐪 = 0, so `bogoliubov!`
-    # fails there.
+    # realized as a uniform displacement of the bosons, b_{i,𝐫} → b_{i,𝐫} +
+    # v_i, rather than as a rotation of the dipoles. The two agree at first
+    # order, since ⟨S⁺_i⟩ = σ_i v_i tilts the moment, but only the displacement
+    # keeps every calculation at the classical minimum: away from it H₁ no
+    # longer vanishes and H₂ is not positive definite near 𝐪 = 0, so
+    # `try_bogoliubov!` fails there.
     #
     # The linear term ℓ is one contraction of H₃, the tadpole itself, plus the
     # sub-leading one-boson words. These are proportional to the classical
