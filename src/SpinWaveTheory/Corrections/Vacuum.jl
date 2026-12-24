@@ -56,9 +56,23 @@ end
 contraction_keys(terms, L) = (first(correlation_key(as[p], as[q], ns[q] - ns[p], L))
                               for (; as, ns) in terms for p in eachindex(as) for q in p+1:lastindex(as))
 
+# Canonical labels of every correlation between two bosons of one site, or of
+# the two sites of a bond that `foreach_coupling` couples. Every word of the
+# Hamiltonian and of an observable acts on one site or on one such bond, so
+# these are all the contractions that a correction reads.
+function contraction_keys(swt::SpinWaveTheory)
+    (; sys) = swt
+    L = nbands(swt)
+    nf = nflavors(swt)
+    labels(i) = [(i-1)*nf .+ (1:nf); L .+ (i-1)*nf .+ (1:nf)]
+    bonds = [(i, i, zero(Vec3)) for i in 1:nsites(sys)]
+    foreach_coupling((_, _) -> nothing, (i, j, n, _) -> push!(bonds, (i, j, n)), sys, swt.vacuum.frames)
+    return unique(first(correlation_key(a, b, n, L)) for (i, j, n) in unique(bonds) for a in labels(i) for b in labels(j))
+end
+
 # Connected two-point correlations of the vacuum of a quadratic Hamiltonian, at
-# the labels needed to contract the given monomials, and callable as `g(a, a′,
-# Δ)` in either convention of `correlation_key`. A displacement leaves connected
+# the labels of `contractions`, and callable as `g(a, a′, Δ)` in either
+# convention of `correlation_key`. A displacement leaves connected
 # correlations unchanged, so only the quadratic Hamiltonian matters here. The
 # `noise` is that of the quadrature; see `quadrature_noise`.
 struct Contractions
@@ -77,31 +91,28 @@ end
 # The same labels with new values, e.g. a damped self-consistent update.
 Contractions(g::Contractions, values) = Contractions(g.L, g.index, values, g.noise)
 
-# Contractions of every pair of slots in `terms`, any iterable of monomials, in
-# the vacuum. In momentum space,
+# Contractions in the vacuum at the labels `keys`, by default all of them. In
+# momentum space,
 #
 #     ⟨x_𝐪[a] x_{-𝐪}[a′]⟩ = Σ_{n ≤ L} T_𝐪[a,n] conj(T_𝐪[ā′,n]),
 #
 # where the identity x_{-𝐪}[ā′] = x_𝐪[a′]† avoids a second diagonalization at
 # -𝐪 (see the phase convention in Corrections.jl). Averaging over the zone with
-# the phase exp(-2πi 𝐪⋅Δ) gives the real-space result.
-#
-# All requested labels share one quadrature, a single pass over the zone. On the
-# loop grid of the cubic self-energy, these averages satisfy the Ward identity
-# against that integrand point by point; see `to_self_consistent_vacuum`.
-function contractions(swt::SpinWaveTheory, terms, tol)
+# the phase exp(-2πi 𝐪⋅Δ) gives the real-space result. All labels share one
+# quadrature `quad`, a single pass over the zone. Adaptive cubature converges
+# the norm of all of them together, so a caller that needs only a few passes
+# just those. On the loop grid of the cubic self-energy, these averages satisfy
+# the Ward identity against that integrand point by point; see
+# `to_self_consistent_vacuum`.
+function contractions(swt::SpinWaveTheory, quad; keys=contraction_keys(swt))
     L = nbands(swt)
-    index = Dict{Tuple{Int, Int, NTuple{3, Int}}, Int}()
-    for k in contraction_keys(terms, L)
-        get!(index, k, length(index) + 1)
-    end
-    keys = first.(sort!(collect(index); by=last))
-    noise = quadrature_noise(tol)
+    index = Dict(k => n for (n, k) in enumerate(keys))
+    noise = quadrature_noise(quad)
     isempty(keys) && return Contractions(L, index, ComplexF64[], noise)
 
     H = zeros(ComplexF64, 2L, 2L)
     ws = BogoliubovWorkspace(L)
-    values = bz_average(tol) do q_supercell
+    values = bz_average(quad) do q_supercell
         U = vacuum_modes!(ws, H, swt, q_supercell)
         return ComplexF64[cis(-2π * dot(q_supercell, Vec3(Δ))) * dot(view(U, nambu_conj(a′, L), :), view(U, a, :))
                           for (a, a′, Δ) in keys]

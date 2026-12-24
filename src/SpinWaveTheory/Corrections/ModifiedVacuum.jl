@@ -36,16 +36,17 @@ to correct. Consider instead [`to_self_consistent_vacuum`](@ref).
 """
 function to_one_step_vacuum(swt::SpinWaveTheory; tol=0.01, grid=nothing)
     check_corrections_supported(swt)
-    g = contractions(swt, quartic_monomials(swt), static_quadrature(swt, grid; tol))
-    return swt_with_vacuum(swt; correction=mean_field_correction(swt, g), info=(; method=:hartree_fock))
+    g = contractions(swt, static_quadrature(swt, grid; tol))
+    return swt_with_vacuum(swt; correction=mean_field_correction(swt, quartic_monomials(swt), g), info=(; method=:hartree_fock))
 end
 
 # The static correction to H₂ in the vacuum with contractions `g`: the mean
-# field of H₄ together with the anisotropy correction, which enters at the same
-# order. The one-step vacuum is that of H₂ plus this correction, and the
-# self-consistent vacuum is its fixed point.
-mean_field_correction(swt::SpinWaveTheory, g::Contractions) =
-    [mean_field(quartic_monomials(swt), g).terms2; anisotropy_correction(swt).terms2]
+# field of H₄ = `terms4`, i.e. its decoupling by one contraction, together with
+# the sub-leading two-boson words, which enter at the same order. The one-step
+# vacuum is that of H₂ plus this correction, and the self-consistent vacuum is
+# its fixed point.
+mean_field_correction(swt::SpinWaveTheory, terms4, g::Contractions) =
+    [wick_reduce(terms4, g, nothing, Val{2}()); lswt_correction_monomials(swt, Val{2}())]
 
 """
     to_self_consistent_vacuum(swt::SpinWaveTheory; grid, guess=swt,
@@ -94,8 +95,7 @@ end
 # The stationary point of F, defined below, in the contractions g and, if
 # `relax`, in the frames, starting from the vacuum `seed`, whose correction is
 # written in the local labels of its own frames. Each iteration makes one pass
-# over the grid, for the contractions at every label of `frame_labels`, which
-# include those of the quartic monomials. From g it takes a Newton step of the
+# over the grid, for every contraction. From g it takes a Newton step of the
 # frames at fixed g, and then the mean field of g in the rotated frames, whose
 # vacuum gives the next contractions. In local labels the frames continue
 # smoothly, so g remains meaningful across a step. The contractions are
@@ -111,7 +111,7 @@ function self_consistent_vacuum(swt::SpinWaveTheory, seed::GaussianVacuum, grid:
     check_corrections_supported(swt)
     (; sys) = swt
     L = nbands(swt)
-    labels = frame_labels(swt)
+    keys = contraction_keys(swt)
     probe = grid_points(grid)
     H = zeros(ComplexF64, 2L, 2L)
     eigmin_on_grid(sw) = minimum(probe) do q
@@ -124,7 +124,7 @@ function self_consistent_vacuum(swt::SpinWaveTheory, seed::GaussianVacuum, grid:
             shift = [BosonMonomial(complex(s), (L+a, a), (zero(Vec3), zero(Vec3))) for a in 1:L]
             shifted = swt_with_vacuum(base; correction=[terms2; shift])
             try
-                return (contractions(shifted, labels, grid), s)
+                return (contractions(shifted, grid; keys), s)
             catch err
                 err isa InstabilityError || rethrow()
                 s += max(-1.1eigmin_on_grid(shifted), 1e-3)
@@ -137,10 +137,11 @@ function self_consistent_vacuum(swt::SpinWaveTheory, seed::GaussianVacuum, grid:
     # alone: the others, read only by the frame step, take their new values
     # unmixed.
     base = swt_with_vacuum(swt; frames=seed.frames)
+    terms4 = quartic_monomials(base)
     (g, _) = stabilized(base, seed.correction)
     (; index) = g
-    active_indices(base) = sort!(unique(index[k] for k in contraction_keys(quartic_monomials(base), L)))
-    active = active_indices(base)
+    active_indices(terms4) = sort!(unique(index[k] for k in contraction_keys(terms4, L)))
+    active = active_indices(terms4)
     (xs, rs) = (Vector{ComplexF64}[], Vector{ComplexF64}[])
     realify(v) = [real(v); imag(v)]
     for iter in 1:maxiters
@@ -154,12 +155,13 @@ function self_consistent_vacuum(swt::SpinWaveTheory, seed::GaussianVacuum, grid:
             θ = norm(δθ)
             if θ ≥ scf_tol
                 base = swt_with_vacuum(base; frames=rotate_frames(frames, δθ))
+                terms4 = quartic_monomials(base)
                 # Mixing requires a fixed set of components
-                active′ = active_indices(base)
+                active′ = active_indices(terms4)
                 active′ == active || (empty!(xs); empty!(rs); active = active′)
             end
         end
-        terms2 = mean_field_correction(base, g)
+        terms2 = mean_field_correction(base, terms4, g)
         (g′, s) = stabilized(base, terms2)
         r = g′.values[active] - g.values[active]
         if norm(r) < scf_tol && θ < scf_tol
@@ -195,7 +197,7 @@ end
 # coupling, e.g. the field, are partial derivatives of F at fixed state and
 # structure. Relaxing to the stationary point of E_cl + ⟨H₂⟩ alone, which is the
 # condition that H₁ cancel one contraction of H₃, would be the first-order
-# tadpole of `tadpole_correction` iterated, and breaks that by the frame
+# tadpole of `StaticExpansion` iterated, and breaks that by the frame
 # dependence of ⟨H₄⟩, about 1% in the magnetization of a canted antiferromagnet
 # at s = 1/2. That dependence is the two-fold contraction of a five-boson term,
 # which the truncated expansion has no other place for.
@@ -295,19 +297,6 @@ end
 function truncated_expectation(g::Contractions, ::Val{K}, words...) where K
     terms = append_kept!(BosonMonomial{K}[], (; lead=true, sub=K <= 2), words...)
     return wick_expectation(terms, g, nothing; nfactors=K÷2)
-end
-
-# Unit monomials whose slot pairs are every pair of boson operators on one site,
-# or across a bond of a pair coupling, which are the contractions that
-# `variational_energy` needs
-function frame_labels(swt::SpinWaveTheory)
-    (; sys) = swt
-    L = nbands(swt)
-    nf = L ÷ nsites(sys)
-    labels(i) = [(i-1)*nf .+ (1:nf); L .+ (i-1)*nf .+ (1:nf)]
-    bonds = [(i, i, zero(Vec3)) for i in 1:nsites(sys)]
-    foreach_coupling((_, _) -> nothing, (i, j, n, _) -> push!(bonds, (i, j, n)), sys, swt.vacuum.frames)
-    return [BosonMonomial(1.0+0im, (a, b), (zero(Vec3), n)) for (i, j, n) in unique(bonds) for a in labels(i) for b in labels(j)]
 end
 
 # Generators of the rotations exp(Σₐ φₐ Gₐ) of a local frame that move its

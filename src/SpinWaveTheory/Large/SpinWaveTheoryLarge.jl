@@ -99,7 +99,7 @@ function intensities(swt_large::SpinWaveTheoryLarge, qpts; energies, η=0.0, ker
     (; swt, tol, maxiters) = swt_large
     parts = map(real_component_measures(swt.measure)) do measure
         swt_m = SpinWaveTheory(swt.sys, measure, swt.regularization, swt.vacuum, swt.classical_energy,
-                               swt.quadratic_table, swt.bare_table, swt.ewald, swt.monomials, swt.observable_coefs)
+                               swt.quadratic_table, swt.bare_table, swt.ewald, swt.quadratic, swt.observable_coefs)
         intensities_lanczos(SpinWaveTheoryLarge(swt_m, tol, maxiters), qpts; energies, η, kernel, kT, threaded, verbose)
     end
     T = eltype(swt.measure)

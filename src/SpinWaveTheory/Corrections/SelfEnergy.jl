@@ -45,10 +45,9 @@ Holstein-Primakoff expansion, ``Σ_n(𝐪, ε_{𝐪n})``, where ``ε`` are the e
 of the quasi-particles of the Gaussian state of `swt`, by default the
 [`dispersion`](@ref) of linear spin wave theory. Returns an array of complex
 numbers with the same shape as `dispersion(swt, qpts)`. The real part is a
-one-loop correction to the magnon energy, and should be added to the mean-field
-corrections of [`hartree_fock_correction`](@ref) and
-[`tadpole_correction`](@ref), which enter at the same order. Minus the imaginary
-part is the half-width of the magnon peak, arising from decay into the
+one-loop correction to the magnon energy, and should be added to the static
+mean-field and tadpole corrections, which enter at the same order. Minus the
+imaginary part is the half-width of the magnon peak, arising from decay into the
 two-magnon continuum, which [`corrected_intensities`](@ref) resolves. For the
 full Nambu matrix of the static and cubic self-energy, see [`SelfEnergy`](@ref).
 
@@ -132,7 +131,7 @@ function dressed_poles_on_shell(swt::SpinWaveTheory, qpts; η, grid=auto_loop_gr
 
     if verbose
         println("dressed_poles_on_shell")
-        isempty(ol.terms3) && printstyled("  Cubic vertices vanish; consider dressed_poles_static\n"; color=Base.warn_color())
+        isempty(ol.st.terms3) && printstyled("  Cubic vertices vanish; consider dressed_poles_static\n"; color=Base.warn_color())
         println("  loop grid       $(join(ol.grid, "×")) = $(prod(ol.grid)) points")
     end
     desc = verbose ? "  wavevectors     " : nothing
@@ -356,23 +355,17 @@ struct OneLoop
     # is reduced to divide their step, so that the Cauchy transform onto them is
     # a convolution.
     bin_width :: Float64
-    terms3    :: Vector{BosonMonomial{3}}
-    terms4    :: Vector{BosonMonomial{4}}
-    terms2    :: Vector{BosonMonomial{2}}
-    # Corrections to the amplitudes for each observable to create one magnon,
-    # and a pair, by `observable_corrections` and `observable_pair_corrections`
-    δc        :: Matrix{ComplexF64}
-    δpair     :: Matrix{Vector{BosonMonomial{2}}}
-    # Derived from the above, so that no wavevector rebuilds them: `terms2` and
+    # The static expansion on the loop grid
+    st        :: StaticExpansion
+    # Derived from `st`, so that no wavevector rebuilds them: its `terms2` and
     # the counterterm compiled by `static_table`, and the two-boson words of
-    # each observable and site, with `δpair` included
+    # each observable and site, with its `δpair` included
     static    :: QuadraticTable
     words2    :: Matrix{Vector{BosonMonomial{2}}}
 
-    function OneLoop(swt, η, grid, bin_width, terms3, terms4, terms2, δc, δpair)
-        static = static_table(swt, terms2)
-        words2 = map(vcat, observable_words2(swt), δpair)
-        return new(swt, η, grid, bin_width, terms3, terms4, terms2, δc, δpair, static, words2)
+    function OneLoop(swt, η, grid, bin_width, st)
+        words2 = map(vcat, observable_words2(swt), st.δpair)
+        return new(swt, η, grid, bin_width, st, static_table(swt, st.terms2), words2)
     end
 end
 
@@ -380,36 +373,22 @@ end
     OneLoop(swt::SpinWaveTheory; energies=nothing, η, grid=auto_loop_grid(swt, η))
 
 The one-loop expansion about the Gaussian state of `swt`, with everything that
-is common to all wavevectors: the mean-field, tadpole and anisotropy corrections
-to the quadratic Hamiltonian, the corrections to the observables, and the
-resolution of the loop integrals. Keywords are as in
+is common to all wavevectors: the mean-field, tadpole and sub-leading
+corrections to the quadratic Hamiltonian, the corrections to the observables,
+and the resolution of the loop integrals. Keywords are as in
 [`corrected_intensities`](@ref). The self-energy at a wavevector is then
 `SelfEnergy`. The mean fields are taken on the loop grid, so that static and
 dynamic shifts cancel exactly at each Goldstone mode.
 """
 function OneLoop(swt::SpinWaveTheory; energies=nothing, η, grid=auto_loop_grid(swt, η))
-    check_corrections_supported(swt)
     η > 0 || error("Regulator `η` must be positive.")
     grid = checked_grid(swt, grid)
-
-    # A negligible cubic vertex is dropped outright, e.g. collinear order in
-    # dipole mode, so that everything it generates is exactly zero
-    terms3 = cubic_monomials(swt)
-    cubic_vertex_vanishes(swt, terms3) && (terms3 = BosonMonomial{3}[])
-
-    terms4 = quartic_monomials(swt)
-    g = contractions(swt, Iterators.flatten((terms3, terms4, all_observable_monomials(swt, Val{3}()),
-                                             all_observable_monomials(swt, Val{4}()))), grid)
-    tad = isempty(terms3) ? nothing : tadpole(swt, terms3, g)
-    terms2 = [mean_field_correction(swt, g); isnothing(tad) ? BosonMonomial{2}[] : tad.terms2]
-    δc = observable_corrections(swt, isnothing(tad) ? nothing : tad.w, g)
-    δpair = observable_pair_corrections(swt, g)
     bin_width = η / 10
     if !isnothing(energies) && length(energies) > 1
         dω = (last(energies) - first(energies)) / (length(energies) - 1)
         bin_width = dω / cld(dω, bin_width)
     end
-    return OneLoop(swt, η, grid, bin_width, terms3, terms4, terms2, δc, δpair)
+    return OneLoop(swt, η, grid, bin_width, StaticExpansion(swt; grid))
 end
 
 """
@@ -464,13 +443,13 @@ function SelfEnergy(ol::OneLoop, q; channels=nothing, ladder=false)
 
     u = zeros(ComplexF64, 2L, num_observables(swt.measure))
     observable_vectors!(u, swt, q_global)
-    accum_observable_corrections!(u, swt, q_global, ol.δc)
+    accum_observable_corrections!(u, swt, q_global, ol.st.δc)
     w = T' * u * B
 
     loopgrid = LoopGrid(grid, q_supercell)
     words2 = observable_pair_monomials(swt, q_global, B; ol.words2)
-    chans = ladder ? pair_channels(ol.terms4, q_supercell, L) : nothing
-    (; decay, source) = pair_measures(swt, ol.terms3, q_supercell, loopgrid; bin_width, words2, chans)
+    chans = ladder ? pair_channels(ol.st.terms4, q_supercell, L) : nothing
+    (; decay, source) = pair_measures(swt, ol.st.terms3, q_supercell, loopgrid; bin_width, words2, chans)
     return SelfEnergy(ol.η, ε, T, Σstat, w, decay, source, ladder ? chans.σ : Float64[])
 end
 

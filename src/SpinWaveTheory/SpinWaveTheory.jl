@@ -19,28 +19,6 @@ struct GaussianVacuum
     info       :: NamedTuple
 end
 
-# The monomials of H₂, from which the LSWT table is compiled, and of H₃ and H₄,
-# built on first use. They depend on the structure and couplings but not on the
-# Gaussian state, so every state of one theory shares them. Only the 1/s
-# corrections need H₃ and H₄, and building them costs several times more than
-# the rest of `SpinWaveTheory`. Consumers must not mutate the lists returned.
-mutable struct MonomialCache
-    const lock      :: ReentrantLock
-    const quadratic :: Vector{BosonMonomial{2}}
-    cubic           :: Union{Nothing, Vector{BosonMonomial{3}}}
-    quartic         :: Union{Nothing, Vector{BosonMonomial{4}}}
-end
-
-MonomialCache(quadratic) = MonomialCache(ReentrantLock(), quadratic, nothing, nothing)
-
-# The field `name` of `cache`, built by `f` if it is not yet present
-function cached!(f, cache::MonomialCache, name::Symbol)
-    @lock cache.lock begin
-        v = getfield(cache, name)
-        isnothing(v) ? setfield!(cache, name, f()) : v
-    end
-end
-
 """
     SpinWaveTheory(sys::System; measure, regularization=1e-8)
 
@@ -88,7 +66,9 @@ struct SpinWaveTheory <: AbstractSpinWaveTheory
     quadratic_table  :: QuadraticTable
     bare_table       :: QuadraticTable
     ewald            :: Union{Nothing, QuadraticEwald}
-    monomials        :: MonomialCache
+    # The monomials of H₂ from which `bare_table` is compiled, to which a
+    # vacuum adds its correction
+    quadratic        :: Vector{BosonMonomial{2}}
 
     # Observables encoded as one-boson words
     observable_coefs :: Array{ComplexF64, 3}
@@ -121,7 +101,7 @@ function swt_build(sys::System, frames, E, measure, regularization)
     table = QuadraticTable(terms2, nbands(sys))
     coefs = observable_coefficients(sys, frames, measure)
     vacuum = GaussianVacuum(frames, BosonMonomial{2}[], nothing, (;))
-    return SpinWaveTheory(sys, measure, regularization, vacuum, E, table, table, ewald, MonomialCache(terms2), coefs)
+    return SpinWaveTheory(sys, measure, regularization, vacuum, E, table, table, ewald, terms2, coefs)
 end
 
 # The same model about the vacuum with the given fields, in place of the vacuum
@@ -141,11 +121,10 @@ function swt_with_vacuum(swt::SpinWaveTheory; frames=swt.vacuum.frames, correcti
         end
         swt = swt_build(sys, frames, energy_per_site(tilted), measure, regularization)
     end
-    (; classical_energy, bare_table, ewald, monomials, observable_coefs) = swt
-    table = isempty(vacuum.correction) ? bare_table :
-        QuadraticTable([monomials.quadratic; vacuum.correction], nbands(swt))
+    (; classical_energy, bare_table, ewald, quadratic, observable_coefs) = swt
+    table = isempty(vacuum.correction) ? bare_table : QuadraticTable([quadratic; vacuum.correction], nbands(swt))
     return SpinWaveTheory(sys, measure, regularization, vacuum, classical_energy, table, bare_table,
-                          ewald, monomials, observable_coefs)
+                          ewald, quadratic, observable_coefs)
 end
 
 function Base.show(io::IO, ::MIME"text/plain", swt::SpinWaveTheory)

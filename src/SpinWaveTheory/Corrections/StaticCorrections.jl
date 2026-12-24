@@ -1,111 +1,65 @@
 # Static, frequency-independent 1/s corrections, each a contraction in the
-# vacuum `swt.vacuum`: the mean field of H₄, the tadpole, the corrections to the
-# observables, and the energy and ordered moments that they and the zero-point
-# fluctuations determine. Conventions are collected in Corrections.jl, and the
-# modified vacuums built from the mean field are in ModifiedVacuum.jl.
+# vacuum `swt.vacuum`: those of the Hamiltonian and of the observables, which
+# `StaticExpansion` collects, and the energy and ordered moments that they and
+# the zero-point fluctuations determine. Conventions are collected in
+# Corrections.jl, and the modified vacuums built from the mean field are in
+# ModifiedVacuum.jl.
 
-"""
-    hartree_fock_correction(swt::SpinWaveTheory; tol=0.01, grid=nothing)
-
-Decouples the four-boson term of the Holstein-Primakoff expansion into a
-mean-field correction to the quadratic (LSWT) Hamiltonian, with mean fields
-taken in the Gaussian state of `swt`, by default the LSWT ground state. The
-correction is one order smaller than the LSWT Hamiltonian. Returns `(; terms2,
-δE)`, where `terms2` is a correction to the quadratic Hamiltonian, e.g. for
-[`static_self_energy`](@ref), and `δE` is a correction to the energy per site.
-[`to_one_step_vacuum`](@ref) builds the vacuum of the corrected Hamiltonian,
-together with the [`anisotropy_correction`](@ref).
-
-The LSWT Hamiltonian need not be positive definite. If its frequencies are real,
-as for a structure that quantum fluctuations select from a classically
-degenerate family (order by disorder), the mean fields are taken in the Gaussian
-state of its positive-norm modes, and the corrected Hamiltonian may then be
-stable where LSWT is not.
-
-Integration over the Brillouin zone is by adaptive cubature to the relative
-tolerance `tol`, or on a uniform `grid` if specified.
-"""
-function hartree_fock_correction(swt::SpinWaveTheory; tol=0.01, grid=nothing)
-    check_corrections_supported(swt)
-    grid = static_quadrature(swt, grid; tol)
-    terms4 = quartic_monomials(swt)
-    (; terms2, δE) = mean_field(terms4, contractions(swt, terms4, grid))
-    return (; terms2, δE = δE / nsites(uncontracted_system(swt.sys)))
-end
-
-# Mean-field decoupling of the quartic monomials with contractions `g`. One
-# contraction leaves the quadratic form, two the constant. Since ⟨terms2⟩ =
-# 2⟨H₄⟩, the constant is subtracted once, which is what makes the mean-field
-# form reproduce ⟨H₄⟩ itself.
-function mean_field(terms4, g::Contractions)
-    terms2 = wick_reduce(terms4, g, nothing, Val{2}())
-    δE = -wick_expectation(terms4, g, nothing; nfactors=2)
-    # Real only for exact mean fields; see `quadrature_noise`
-    @assert abs(imag(δE)) < g.noise * max(abs(δE), 1)
-    return (; terms2, δE = real(δE))
-end
-
-# Tadpole correction. The shift of the structure by zero-point fluctuations is
-# realized as a uniform displacement of the bosons, b_{i,𝐫} → b_{i,𝐫} + v_i,
-# rather than as a rotation of the dipoles. The two agree at first order, since
-# ⟨S⁺_i⟩ = σ_i v_i tilts the moment, but only the displacement keeps every
-# calculation at the classical minimum: away from it H₁ no longer vanishes and
-# H₂ is not positive definite near 𝐪 = 0, so `bogoliubov!` fails there.
+# The static part of the one-loop expansion about the vacuum of `swt`. Each term
+# is one contraction or one displacement of a word, by the order rule of
+# Vacuum.jl:
 #
-# Substituting b → b + v produces a term linear in the bosons from H₂, and
-# contracting two of the three legs of H₃ produces another (the tadpole itself).
-# Requiring the total to vanish fixes v, of order s^(-1/2). The accompanying
-# correction to H₂ is H₃ with one leg replaced by v, smaller than H₂ by 1/s.
-
-"""
-    tadpole_correction(swt::SpinWaveTheory; tol=0.01, grid=nothing)
-
-Computes the shift of the ordered magnetic structure caused by zero-point
-fluctuations, which appears at one-loop order. An example is the change in
-canting angle of an antiferromagnet in an applied field. Returns `(; terms2, δE,
-v)`, where `terms2` is a correction to the quadratic Hamiltonian, e.g. for
-[`static_self_energy`](@ref), `δE` is a correction to the energy per site, and
-`v` is the boson displacement that realizes the shift, which
-[`observable_corrections`](@ref) and [`corrected_magnetic_moments`](@ref) need.
-The latter reads the shifted structure off `v`, together with the zero-point
-depletion, and converts to ``μ = -g 𝐒``.
-
-The displaced structure is the one that minimizes the energy reported by
-[`corrected_energy_per_site`](@ref), i.e. the classical energy together with the
-zero-point energy of the magnons, and `δE` is the resulting gain. The correction
-is of the same size as the mean-field correction of
-[`hartree_fock_correction`](@ref), so for a noncollinear structure the two
-should be applied together. Restoring an exact Goldstone mode requires, in
-addition, the self-energy generated by the cubic vertex, which enters at the
-same order. For the structure relaxed self-consistently, see
-[`to_self_consistent_vacuum`](@ref).
-
-Integration over the Brillouin zone is by adaptive cubature to the relative
-tolerance `tol`, or on a uniform `grid` if specified.
-"""
-function tadpole_correction(swt::SpinWaveTheory; tol=0.01, grid=nothing)
-    check_corrections_supported(swt)
-    grid = static_quadrature(swt, grid; tol)
-    terms3 = cubic_monomials(swt)
-    (; terms2, δE, w) = tadpole(swt, terms3, contractions(swt, terms3, grid))
-    return (; terms2, δE = δE / nsites(uncontracted_system(swt.sys)), v = w[1:nbands(swt)])
+#   g       the contractions of the vacuum
+#   terms3  H₃, empty if the cubic vertex is negligible, e.g. for collinear
+#           order in mode :dipole, so that everything it generates is exactly
+#           zero
+#   terms4  H₄
+#   w       the Nambu-packed displacement of the tadpole
+#   terms2  the static correction to H₂: the mean field of H₄ and the
+#           sub-leading words, as in `mean_field_correction`, and H₃ with one
+#           leg displaced
+#   E4      ⟨H₄⟩ per site
+#   δc      the corrections to the amplitude of each observable to create one
+#           magnon, labeled as in `accum_observable_corrections!`
+#   δpair   the corrections to its pair words; see
+#           `observable_pair_corrections`
+#
+# Integration over the Brillouin zone is by adaptive cubature to the relative
+# tolerance `tol`, or on a uniform `grid` if specified.
+struct StaticExpansion
+    g      :: Contractions
+    terms3 :: Vector{BosonMonomial{3}}
+    terms4 :: Vector{BosonMonomial{4}}
+    w      :: Vector{ComplexF64}
+    terms2 :: Vector{BosonMonomial{2}}
+    E4     :: Float64
+    δc     :: Matrix{ComplexF64}
+    δpair  :: Matrix{Vector{BosonMonomial{2}}}
 end
 
-# The tadpole about the vacuum with contractions `g`: the Nambu-packed
-# displacement `w`, the correction `terms2` it makes to the quadratic
-# Hamiltonian, and the energy gain `δE` of the magnetic cell.
-function tadpole(swt::SpinWaveTheory, terms3, g::Contractions)
+function StaticExpansion(swt::SpinWaveTheory; tol=0.01, grid=nothing)
+    check_corrections_supported(swt)
+    g = contractions(swt, static_quadrature(swt, grid; tol))
     L = nbands(swt)
-    (; noise) = g
+    terms3 = cubic_monomials(swt)
+    cubic_vertex_vanishes(swt, terms3) && (terms3 = BosonMonomial{3}[])
+    terms4 = quartic_monomials(swt)
 
-    # The linear term at the classical minimum: one contraction of H₃, the
-    # tadpole itself, plus the sub-leading one-boson words. These are
-    # proportional to the classical energy gradient, so like the contractions
-    # they vanish at a classical minimum but not once tadpole relaxation has
-    # moved the structure off one. In mode :dipole those of an onsite
-    # anisotropy vanish identically, because `rcs_factors` leaves the classical
-    # energy exact. See `hamiltonian_monomials`.
-    ℓ = nambu_vector([wick_reduce(terms3, g, nothing, Val{1}()); lswt_correction_monomials(swt, Val{1}())], L, noise)
+    # The tadpole. The shift of the structure by zero-point fluctuations is
+    # realized as a uniform displacement of the bosons, b_{i,𝐫} → b_{i,𝐫} + v_i,
+    # rather than as a rotation of the dipoles. The two agree at first order,
+    # since ⟨S⁺_i⟩ = σ_i v_i tilts the moment, but only the displacement keeps
+    # every calculation at the classical minimum: away from it H₁ no longer
+    # vanishes and H₂ is not positive definite near 𝐪 = 0, so `bogoliubov!`
+    # fails there.
+    #
+    # The linear term ℓ is one contraction of H₃, the tadpole itself, plus the
+    # sub-leading one-boson words. These are proportional to the classical
+    # energy gradient, so they vanish at a classical minimum but not about the
+    # relaxed frames of a self-consistent vacuum. In mode :dipole those of an
+    # onsite anisotropy vanish identically, because `rcs_factors` leaves the
+    # classical energy exact. See `hamiltonian_monomials`.
+    ℓ = nambu_vector([wick_reduce(terms3, g, nothing, Val{1}()); lswt_correction_monomials(swt, Val{1}())], L, g.noise)
 
     # Packing v into the Nambu vector w, with w[i] = v_i and w[L+i] = conj(v_i),
     # the displacement of H₂ = Σ_𝐪 (1/2) x†_𝐪 H_𝐪 x_𝐪, that of LSWT rather
@@ -126,47 +80,22 @@ function tadpole(swt::SpinWaveTheory, terms3, g::Contractions)
     H = zeros(ComplexF64, 2L, 2L)
     hamiltonian_matrix!(H, swt_with_vacuum(swt), zero(Vec3))
     w = -pinv(H; rtol=1e-6) * [ℓ[nambu_conj(a, L)] for a in 1:2L]
-    @assert norm(w[L+1:2L] - conj(w[1:L])) < noise * max(norm(w), 1)
+    @assert norm(w[L+1:2L] - conj(w[1:L])) < g.noise * max(norm(w), 1)
 
-    # Correction to H₂, from each cubic monomial with one leg displaced
-    terms2 = wick_reduce(terms3, nothing, w, Val{2}())
-
-    # Half the linear response, the usual energy gain of a displaced harmonic
-    # system, since at the stationary point w† H₀ w = -Σ_a ℓ[a] w[a].
-    δE = sum(ℓ .* w) / 2
-    @assert abs(imag(δE)) < noise * max(abs(δE), 1)
-
-    return (; terms2, δE = real(δE), w)
+    terms2 = [mean_field_correction(swt, terms4, g); wick_reduce(terms3, nothing, w, Val{2}())]
+    # Real only for exact contractions; see `quadrature_noise`
+    E4 = wick_expectation(terms4, g, nothing; nfactors=2)
+    @assert abs(imag(E4)) < g.noise * max(abs(E4), 1)
+    E4 = real(E4) / nsites(uncontracted_system(swt.sys))
+    return StaticExpansion(g, terms3, terms4, w, terms2, E4, observable_corrections(swt, w, g), observable_pair_corrections(swt, g))
 end
 
-"""
-    observable_corrections(swt::SpinWaveTheory; v=nothing, tol=0.01, grid=nothing)
-
-One-loop correction to the amplitude for a magnon to be created by each
-observable. Two effects contribute at this order: the cubic term of the
-Holstein-Primakoff expansion of the transverse spin components, and the tilt of
-the ordered structure by zero-point fluctuations. The latter requires the boson
-displacement `v` of [`tadpole_correction`](@ref), and is omitted if `v` is
-`nothing`. Returns the coefficients `δc[a, μ]` of the one-boson operators,
-labeled as in [`accum_observable_corrections!`](@ref), which is what applies
-them.
-
-Integration over the Brillouin zone is by adaptive cubature to the relative
-tolerance `tol`, or on a uniform `grid` if specified.
-"""
-function observable_corrections(swt::SpinWaveTheory; v=nothing, tol=0.01, grid=nothing)
-    check_corrections_supported(swt)
-    grid = static_quadrature(swt, grid; tol)
-    w = isnothing(v) ? nothing : [v; conj(v)]
-    g = contractions(swt, all_observable_monomials(swt, Val{3}()), grid)
-    return observable_corrections(swt, w, g)
-end
-
-# The same with contractions `g` and the Nambu-packed displacement `w`. One
-# contraction of the cubic word, and the tilt as one displaced leg of the
-# longitudinal word. Every contracted pair acts on the same site as the
-# surviving operator, so only onsite correlations are needed and no wavevector
-# dependence survives.
+# The one-loop correction to the amplitude for a magnon to be created by each
+# observable, in contractions `g` and Nambu-packed displacement `w`. Two effects
+# contribute at this order: one contraction of the cubic word, and the tilt of
+# the ordered structure, as one displaced leg of the longitudinal word. Every
+# contracted pair acts on the same site as the surviving operator, so no
+# wavevector dependence survives.
 function observable_corrections(swt::SpinWaveTheory, w, g::Contractions)
     L = nbands(swt)
     δc = zeros(ComplexF64, 2L, num_observables(swt.measure))
@@ -207,13 +136,15 @@ function corrected_energy_per_site(swt::SpinWaveTheory; tol=0.01, grid=nothing)
     # ⟨H₂⟩ in the vacuum of `swt` is the zero-point energy of its quadratic
     # Hamiltonian, which includes the vacuum's correction, less ⟨correction⟩ as
     # a counterterm. Being stationary about the harmonic vacuum, it differs from
-    # the harmonic result only at second order in the correction.
+    # the harmonic result only at second order in the correction. The
+    # sub-leading constant is the correction that an onsite coupling makes to
+    # the classical energy as a quantum operator; see
+    # `lswt_correction_monomials`.
     (; correction) = swt.vacuum
-    δE = isempty(correction) ? 0.0 : real(wick_expectation(correction, contractions(swt, correction, grid), nothing))
-    # The anisotropy constant vanishes in :SUN mode, where an onsite coupling
-    # enters the boson Hamiltonian exactly and there is nothing to add.
-    return swt.classical_energy + zero_point_energy(swt, grid) + anisotropy_correction(swt).δE -
-           δE / nsites(uncontracted_system(swt.sys))
+    keys = unique(contraction_keys(correction, nbands(swt)))
+    δE = isempty(correction) ? 0.0 : wick_expectation(correction, contractions(swt, grid; keys), nothing)
+    E0 = sum(t -> t.c, lswt_correction_monomials(swt, Val{0}()); init=0.0im)
+    return swt.classical_energy + zero_point_energy(swt, grid) + real(E0 - δE) / nsites(uncontracted_system(swt.sys))
 end
 
 """
@@ -222,7 +153,7 @@ end
 Expectation value of the Hamiltonian per site, through its four-boson term, in
 the Gaussian state of `swt`. It is the result of
 [`corrected_energy_per_site`](@ref) plus ``⟨H_4⟩`` and the expectation of the
-anisotropy correction to the quadratic Hamiltonian. It is typically used with
+sub-leading two-boson words of an onsite anisotropy. It is typically used with
 [`to_self_consistent_vacuum`](@ref), whose vacuum makes it stationary.
 
 Integration over the Brillouin zone is by adaptive cubature to the relative
@@ -231,7 +162,7 @@ vacuum requires `grid = swt.vacuum.grid`.
 """
 function variational_energy_per_site(swt::SpinWaveTheory; tol=0.01, grid=nothing)
     check_corrections_supported(swt)
-    g = contractions(swt, frame_labels(swt), static_quadrature(swt, grid; tol))
+    g = contractions(swt, static_quadrature(swt, grid; tol))
     return first(variational_energy(swt.sys, swt.vacuum.frames, g))
 end
 
@@ -278,15 +209,14 @@ Integration over the Brillouin zone is by adaptive cubature to the relative
 tolerance `tol`, or on a uniform `grid` if specified.
 """
 function boson_density(swt::SpinWaveTheory; tol=0.01, grid=nothing)
-    grid = static_quadrature(swt, grid; tol)
     L = nbands(swt)
     nf = nflavors(swt)
+    # Only the densities, to which adaptive cubature then converges
+    keys = [first(correlation_key(L+a, a, zero(Vec3), L)) for a in 1:L]
+    g = contractions(swt, static_quadrature(swt, grid; tol); keys)
     # Bosons are laid out as (flavor, atom) with flavor fastest, so each site
     # owns a contiguous run of `nf` flavors.
-    o = zero(Vec3)
-    ns = [BosonMonomial(1.0+0im, (L+a, a), (o, o)) for a in 1:L]
-    g = contractions(swt, ns, grid)
-    return [real(wick_expectation(ns[(i-1)*nf .+ (1:nf)], g, nothing)) for i in 1:div(L, nf)]
+    return [real(sum(a -> g(L+a, a, zero(Vec3)), (i-1)*nf .+ (1:nf))) for i in 1:div(L, nf)]
 end
 
 """
@@ -325,21 +255,21 @@ tolerance `tol`, or on a uniform `grid` if specified.
 function corrected_magnetic_moments(swt::SpinWaveTheory; tol=0.01, grid=nothing)
     # The moments would be needed per bare atom (not per entangled site)
     is_entangled(swt.sys) && error("Corrected magnetic moments unsupported for entangled systems")
-    quad = static_quadrature(swt, grid; tol)
     (; sys) = swt
-    L = nbands(swt)
     Na = nsites(sys)
 
     # The tilt needs the cubic vertex, unavailable with Ewald interactions;
     # without it the depletion below is still the whole correction for any
     # structure the tilt would not move.
-    v = isnothing(sys.ewald) ? tadpole_correction(swt; tol, grid).v : zeros(ComplexF64, L)
-    w = [v; conj(v)]
+    if isnothing(sys.ewald)
+        (; g, w) = StaticExpansion(swt; tol, grid)
+    else
+        (g, w) = (contractions(swt, static_quadrature(swt, grid; tol)), zeros(ComplexF64, 2nbands(swt)))
+    end
 
     # ⟨𝐒⟩ to O(1/s): the classical dipole, its tilt by one displaced leg, and
     # its depletion by one contraction. Every word acts on a single site, so
     # there is no wavevector dependence to keep.
-    g = contractions(swt, (t for α in 1:3, i in 1:Na for t in spin_monomials(swt, α, i, Val{2}())), quad)
     # Shaped like `magnetic_moments`, i.e. indexed by `Site`. Each component is
     # real, the spin operators being Hermitian.
     μs = map(1:Na) do i
@@ -351,24 +281,12 @@ function corrected_magnetic_moments(swt::SpinWaveTheory; tol=0.01, grid=nothing)
     return reshape(μs, size(sys.dipoles))
 end
 
-"""
-    static_self_energy(swt::SpinWaveTheory, qpts, terms2)
-
-Band-resolved energy shift caused by a correction `terms2` to the quadratic
-Hamiltonian, evaluated in the quasi-particles of the Gaussian state of `swt` and
-including its counterterm, as returned by [`hartree_fock_correction`](@ref) or
-[`tadpole_correction`](@ref). Corrections from multiple sources should be
-concatenated. The result has the same shape as [`dispersion`](@ref), to which it
-is to be added.
-
-Whereas the `dispersion` of [`to_one_step_vacuum`](@ref) rediagonalizes the
-corrected Hamiltonian, this function evaluates the correction to first order
-only. The two differ at second order. Only the first-order shift combines
-consistently with [`cubic_self_energy`](@ref), which is likewise a first-order
-energy shift, and with cubic vertices only it keeps a Goldstone mode gapless;
-see [`to_one_step_vacuum`](@ref). The cancellation is exact when `terms2` and
-[`cubic_self_energy`](@ref) use the same integration `grid`.
-"""
+# Band-resolved energy shift, shaped like `dispersion`, of a correction `terms2`
+# to the quadratic Hamiltonian, e.g. that of `StaticExpansion`, at first order
+# in the quasi-particles of the vacuum and including its counterterm. Unlike the
+# `dispersion` of a modified vacuum, which rediagonalizes, only this first-order
+# shift combines consistently with `cubic_self_energy`, and the two cancel at a
+# Goldstone mode when they share the integration grid.
 function static_self_energy(swt::SpinWaveTheory, qpts, terms2)
     L = nbands(swt)
     qpts = convert(AbstractQPoints, qpts)
@@ -406,13 +324,11 @@ keeps the result smooth in the model parameters, whereas adaptive cubature can
 jump at the scale of `tol` as its subdivision of the zone changes.
 """
 function dressed_poles_static(swt::SpinWaveTheory, qpts; tol=0.01, grid=nothing)
-    check_corrections_supported(swt)
-    cubic_vertex_vanishes(swt, cubic_monomials(swt)) ||
-        error("Cubic vertices are present; use `dressed_poles_on_shell` instead")
+    st = StaticExpansion(swt; tol, grid)
+    isempty(st.terms3) || error("Cubic vertices are present; use `dressed_poles_on_shell` instead")
     qpts = convert(AbstractQPoints, qpts)
     L = nbands(swt)
-    g = contractions(swt, quartic_monomials(swt), static_quadrature(swt, grid; tol))
-    table = static_table(swt, mean_field_correction(swt, g))
+    table = static_table(swt, st.terms2)
     ws = BogoliubovWorkspace(L)
     H = zeros(ComplexF64, 2L, 2L)
     disp = stack(qpts.qs) do q

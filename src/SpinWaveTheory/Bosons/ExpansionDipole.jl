@@ -32,7 +32,7 @@
 # band shift of the square-lattice antiferromagnet, a thirty-fold cancellation between the
 # longitudinal and transverse parts of H₄, and spoils its exact independence of 𝐪.
 # Expanding an onsite anisotropy exactly gaps out the Goldstone mode of an easy-plane
-# ferromagnet; see the test of `anisotropy_correction`.
+# ferromagnet; see the Goldstone test of the sub-leading words.
 
 # THE PRODUCER. Every term of the Hamiltonian is a product of local operators,
 # each a Stevens polynomial on one site, and every local operator expands into
@@ -64,8 +64,8 @@
 # by √(1 - 1/2s). In mode :dipole_uncorrected every word of at most two bosons
 # is also rescaled, by the leading deviation of λ_k from unity (see
 # `rcs_factor_first_order`). In either mode the one-boson word is proportional
-# to the classical energy gradient, so an onsite anisotropy sources
-# `tadpole_correction` only away from the classical minimum.
+# to the classical energy gradient, so an onsite anisotropy sources the tadpole
+# of `StaticExpansion` only away from the classical minimum.
 
 
 # The couplings in the dipole modes, in the Stevens basis of each rank: the
@@ -113,49 +113,27 @@ function coupling_words(sys::System, ::Vector{Mat3}, c, i, ::Val{K}; M=1) where 
 end
 
 # Monomials of the sub-leading part of the term of K ≤ 2 bosons, the O(1/s)
-# correction to what LSWT treats at leading order. K = 1 enters through
-# `tadpole_correction`, K = 2 through `anisotropy_correction`, and K = 0 is
-# the correction to the classical energy. Empty in mode :SUN; see
-# ExpansionSUN.jl.
+# correction to what LSWT treats at leading order, which arises because LSWT
+# expands a classical energy function whereas an onsite anisotropy is a quantum
+# operator. K = 1 enters the tadpole and K = 2 the mean field, both in
+# `StaticExpansion`, and K = 0 is the correction to the classical energy.
+#
+# In mode :dipole the renormalization of Stevens coefficients of
+# arXiv:2304.03874 already makes the classical energy and the diagonal part of
+# the quadratic Hamiltonian exact, so K = 0 vanishes and K = 2 is purely
+# anomalous, of the form b†b† and bb. Every K is empty in mode :SUN, where an
+# onsite coupling enters the boson Hamiltonian exactly; see ExpansionSUN.jl.
 function lswt_correction_monomials(swt::SpinWaveTheory, k::Val{K}) where K
     @assert K <= 2
     swt.sys.mode == :SUN && return BosonMonomial{K}[]
     return hamiltonian_monomials(swt.sys, swt.vacuum.frames, k; beyond_lswt=true)
 end
 
-"""
-    anisotropy_correction(swt::SpinWaveTheory)
-
-Correction of relative order ``1/s`` arising because linear spin wave theory
-expands a classical energy function, whereas an onsite anisotropy is a quantum
-operator. Returns `(; terms2, δE)`, where `terms2` is a correction to the
-quadratic Hamiltonian that can be passed to [`static_self_energy`](@ref) and `δE`
-is a correction to the classical energy per site. Both vanish in the absence of
-anisotropy.
-
-In mode `:dipole` the renormalization of Stevens coefficients derived in
-[arXiv:2304.03874](https://arxiv.org/abs/2304.03874) already makes the classical
-energy and the diagonal part of the quadratic Hamiltonian exact. There `δE`
-vanishes and `terms2` is purely anomalous, i.e. of the form ``b†b†`` and ``bb``.
-
-Both parts vanish in mode `:SUN`, where an onsite coupling enters the boson
-Hamiltonian exactly and LSWT is already expanding an operator rather than a
-classical energy function.
-"""
-function anisotropy_correction(swt::SpinWaveTheory)
-    check_corrections_supported(swt)
-    δE = sum(t -> real(t.c), lswt_correction_monomials(swt, Val{0}()); init=0.0)
-    return (; terms2 = lswt_correction_monomials(swt, Val{2}()),
-              δE = δE / nsites(uncontracted_system(swt.sys)))
-end
-
-# Monomials of H₃ and H₄, cached in `swt` and not to be mutated
-cubic_monomials(swt::SpinWaveTheory) = cached!(swt.monomials, :cubic) do
-    hamiltonian_monomials(swt.sys, swt.vacuum.frames, Val{3}(); beyond_lswt=true)
-end
-quartic_monomials(swt::SpinWaveTheory) = cached!(swt.monomials, :quartic) do
-    hamiltonian_monomials(swt.sys, swt.vacuum.frames, Val{4}(); beyond_lswt=true)
-end
+# Monomials of H₃ and H₄, built anew on each call. Building them costs less than
+# one pass of `contractions` over the zone, so callers build them once per
+# calculation rather than caching them in `swt`.
+cubic_monomials(swt::SpinWaveTheory) = hamiltonian_monomials(swt.sys, swt.vacuum.frames, Val{3}(); beyond_lswt=true)
+quartic_monomials(swt::SpinWaveTheory) = hamiltonian_monomials(swt.sys, swt.vacuum.frames, Val{4}(); beyond_lswt=true)
 
 # True when the cubic vertex is numerically zero, so that everything it
 # generates — the self-energy, the tadpole, and their interference with the

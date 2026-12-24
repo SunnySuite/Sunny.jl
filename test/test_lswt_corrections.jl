@@ -232,7 +232,8 @@
             Hex .+= K * sum(Sunny.scalar_biquad_metric[q] * Qi[q] * Qj[q] for q in 1:5)
         end
 
-        (; terms2, δE) = Sunny.anisotropy_correction(swt)
+        terms2 = Sunny.lswt_correction_monomials(swt, Val{2}())
+        δE = real(Sunny.wick_expectation(Sunny.lswt_correction_monomials(swt, Val{0}()), nothing, nothing))
         H1 = expand(bop, Sunny.lswt_correction_monomials(swt, Val{1}()), dim)
         H3 = expand(bop, Sunny.cubic_monomials(swt), dim)
         H4 = expand(bop, Sunny.quartic_monomials(swt), dim)
@@ -254,7 +255,7 @@
         # term of H₅ is a transverse operator times the classical Sᶻ of its
         # partner, hence proportional to the transverse field that vanishes at a
         # classical minimum.
-        return (; classical = abs(E0 - (energy(sys) + 3δE)) / norm(Hex),
+        return (; classical = abs(E0 - (energy(sys) + δE)) / norm(Hex),
                   quadratic = norm(R[n1, n1]) / norm(Hex),
                   anomalous = norm(R[n2, [vac]]) / norm(Hex),
                   cubic = norm(R[n2, n1]) / norm(Hex),
@@ -269,7 +270,7 @@
                   # every Sunny call here combined.
                   reachable = maximum((abs(v) for (a, b, v) in zip(findnz(R)...)
                                        if all(ms(a) .+ ms(b) .<= 4)); init=0.0) / norm(Hex),
-                  coherent = max(abs(3δE), norm(H1)) / norm(Hex),
+                  coherent = max(abs(δE), norm(H1)) / norm(Hex),
                   hermiticity = (norm(H3 - H3') + norm(H4 - H4')) / (norm(H3) + norm(H4)))
     end
 
@@ -481,7 +482,7 @@ end
 
 @testitem "1/s corrections on a lattice" setup=[CorrectionModels] begin
     using LinearAlgebra
-    using .CorrectionModels: canted_square, square_cryst, sun_cluster, cluster_B
+    using .CorrectionModels: canted_square, square_cryst, sun_cluster, cluster_B, cluster
 
     # Default accuracy for the momentum integrals, enough for the checks below
     # that compare against a reference value: the tightest of them, Oguchi's ζ,
@@ -500,11 +501,11 @@ end
     let s = 1/2
         swt = SpinWaveTheory(canted_square(s, 0); measure=nothing)
         qs = [[0.1, 0, 0], [0.3, 0.17, 0], [0.5, 0, 0], [0.13, -0.4, 0.22]]
-        (; terms2, δE) = Sunny.hartree_fock_correction(swt; tol)
-        Zc = dispersion(Sunny.swt_with_vacuum(swt; correction=terms2), qs) ./ dispersion(swt, qs)
+        st = Sunny.StaticExpansion(swt; tol)
+        Zc = dispersion(Sunny.swt_with_vacuum(swt; correction=st.terms2), qs) ./ dispersion(swt, qs)
         @test maximum(abs, Zc .- Zc[1]) < 1e-6
         @test 2s * (Zc[1] - 1) ≈ 0.1579474 atol=1e-6
-        @test δE ≈ 0.01247369 atol=1e-7
+        @test st.E4 ≈ -0.01247369 atol=1e-7
     end
 
     # ---- What a collinear structure switches off ----
@@ -520,22 +521,22 @@ end
     # effective field that vanishes at a classical minimum.
     swt = SpinWaveTheory(canted_square(1/2, 0); measure=nothing)
     @test boson_density(swt; tol=1e-4)[1] ≈ 0.19656 atol=1e-5
-    @test norm(corrected_magnetic_moments(swt; tol=1e-5)[1]) ≈ 0.303430 atol=1e-6
+    @test norm(corrected_magnetic_moments(swt; tol=1e-6)[1]) ≈ 0.303430 atol=1e-6
     # Para-unitarity of the Bogoliubov transform: ⟨bᵢb†ᵢ⟩ - ⟨b†ᵢbᵢ⟩ = 1
     L = Sunny.nbands(swt)
     o = Sunny.Vec3(0, 0, 0)
-    g = Sunny.contractions(swt, [Sunny.BosonMonomial(1.0+0im, as, (o, o)) for as in ((L+1, 1), (1, L+1))], 1e-4)
+    g = Sunny.contractions(swt, 1e-4)
     @test g(1, L+1, o) - g(L+1, 1, o) ≈ 1 atol=1e-10
     @test maximum(abs, Sunny.cubic_self_energy(swt, [[0.3, 0.1, 0]]; η=0.01, grid=(6, 6, 1))) < 1e-12
     grid32 = (32, 32, 1)
-    Zcs = map((Sunny.hartree_fock_correction(swt; grid=grid32).terms2,
+    Zcs = map((Sunny.StaticExpansion(swt; grid=grid32).terms2,
                to_self_consistent_vacuum(swt; grid=grid32, scf_tol=1e-7).vacuum.correction)) do terms2
         dispersion(Sunny.swt_with_vacuum(swt; correction=terms2), [[0.3, 0.1, 0]])
     end
     @test Zcs[1] ≈ Zcs[2] atol=1e-7
     # The energy of a Gaussian state is stationary in the self-consistent vacuum,
     # against scaling its correction, and lies below that of the harmonic vacuum
-    # about the same structure, which is the harmonic energy plus ⟨H₄⟩ = -δE. At
+    # about the same structure, which is the harmonic energy plus ⟨H₄⟩. At
     # zero field the mean field only rescales H₂ and the two vacua coincide, so
     # the structure is canted.
     let grid = (16, 16, 1), swt = SpinWaveTheory(canted_square(1/2, 1.0); measure=nothing)
@@ -557,7 +558,7 @@ end
         # and the corrected energy takes ⟨H₂⟩ from the zero-point energy of the
         # Bogoliubov modes. They agree, except that only the latter sees the
         # `regularization`, which contributes in proportion, here ~1e-9.
-        @test E(0) ≈ corrected_energy_per_site(scaled(0); grid) - Sunny.hartree_fock_correction(scaled(0); grid).δE atol=1e-8
+        @test E(0) ≈ corrected_energy_per_site(scaled(0); grid) + Sunny.StaticExpansion(scaled(0); grid).E4 atol=1e-8
         # The corrected energy about a deformed vacuum subtracts the deformation
         # as a counterterm, and so is stationary about the harmonic vacuum
         Ec(λ) = corrected_energy_per_site(scaled(λ); grid)
@@ -589,6 +590,17 @@ end
         st′ = to_self_consistent_vacuum(swt; grid, guess=st12)
         @test variational_energy_per_site(st′; grid) ≈ E(1) atol=1e-12
     end
+    # The same identity with a biquadratic exchange, whose scalar part is a pair
+    # coupling of its own, and an anisotropy, whose sub-leading two-boson words
+    # add their expectation. The clusters are 𝐪-independent, so one point
+    # integrates them exactly.
+    for sys in (cluster((1.0, 3/2, 1.0); aniso=true, biquad=true), sun_cluster())
+        sw = SpinWaveTheory(sys; measure=nothing)
+        grid = (1, 1, 1)
+        st = Sunny.StaticExpansion(sw; grid)
+        E2 = real(Sunny.wick_expectation(Sunny.lswt_correction_monomials(sw, Val{2}()), st.g, nothing)) / Sunny.nsites(sys)
+        @test variational_energy_per_site(sw; grid) ≈ corrected_energy_per_site(sw; grid) + st.E4 + E2 atol=1e-9
+    end
     # A ferromagnet against the field is an energy maximum. Its frequencies are
     # real, so every iterate has a vacuum, but the fixed point is indefinite.
     let sys = System(square_cryst, [1 => Moment(; s=1, g=1)], :dipole)
@@ -599,8 +611,8 @@ end
     end
     # The dispersion of the one-step vacuum is the on-shell shift
     # rediagonalized, so they agree to first order. A rhombic anisotropy
-    # transverse to the spins gives the anomalous `anisotropy_correction` that
-    # the vacuum must also include; without it the two differ by 37% of the
+    # transverse to the spins gives the anomalous sub-leading words that the
+    # vacuum must also include; without them the two differ by 37% of the
     # shift here.
     let grid = (8, 8, 1), qs = [[0.3, 0.1, 0], [0.5, 0.5, 0]]
         sys = System(Crystal(lattice_vectors(1, 1.1, 10, 90, 90, 90), [[0, 0, 0]]), [1 => Moment(s=1, g=2)], :dipole)
@@ -639,20 +651,14 @@ end
         set_field!(sysB, [0.5, 0, 0])
         swtB = SpinWaveTheory(sysB; measure=nothing)
         @test_throws Sunny.InstabilityError dispersion(swtB, [[0.01, 0, 0]])
-        hfB = Sunny.hartree_fock_correction(swtB; grid=grid32)
-        @test dispersion(Sunny.swt_with_vacuum(swt; correction=hfB.terms2), [[0.3, 0.1, 0]]) ≈ Zcs[1] atol=1e-7
+        stB = Sunny.StaticExpansion(swtB; grid=grid32)
+        @test dispersion(Sunny.swt_with_vacuum(swt; correction=stB.terms2), [[0.3, 0.1, 0]]) ≈ Zcs[1] atol=1e-7
         # The band ranges of `auto_loop_grid` come from the same modes, which
         # the shift leaves unchanged. A stronger field makes the coarse sampling
         # meet the instability.
         set_field!(sysB, [1.5, 0, 0])
         @test auto_loop_grid(SpinWaveTheory(sysB; measure=nothing), 0.1) == auto_loop_grid(swt, 0.1)
     end
-    # The tadpole vanishes term by term, at 1e-34, so `tol` is irrelevant to it
-    tad = Sunny.tadpole_correction(swt; tol=1e-3)
-    @test all(t -> abs(t.c) < 1e-12, tad.terms2)
-    @test abs(tad.δE) < 1e-12
-    @test norm(tad.v) < 1e-12
-
     # `corrected_magnetic_moments` both depletes each moment (|μ| = 1 → 0.887)
     # and tilts it by the tadpole (0.37° away from the field here), and is
     # shaped and signed like `magnetic_moments`, i.e. μ = -g𝐒 indexed by
@@ -660,7 +666,7 @@ end
     let
         sys = canted_square(1, 3)
         swt = SpinWaveTheory(sys; measure=nothing)
-        corrected = corrected_magnetic_moments(swt; tol=1e-5)
+        corrected = corrected_magnetic_moments(swt; tol=1e-6)
         @test size(corrected) == size(magnetic_moments(sys)) == (1, 1, 1, 2)
         @test vec(corrected) ≈ [[-0.8244203, 0, 0.3256614], [0.8244203, 0, 0.3256614]] atol=1e-6
     end
@@ -669,14 +675,12 @@ end
     # dipole one, so both the boson densities and the corrected moments agree,
     # despite the SU(N) calculation counting N-1 bosons per site instead of one
     # and reading ⟨𝐒⟩ off a general N×N matrix rather than a Holstein-Primakoff
-    # series. A loose `tol` suffices because the two modes integrate the same
-    # function here, and error cancels in the comparison.
-    let
+    # series. On a common grid the agreement is to round-off.
+    let grid = (8, 8, 1)
         swt = SpinWaveTheory(canted_square(1, 3; mode=:SUN); measure=nothing)
         swt′ = SpinWaveTheory(canted_square(1, 3); measure=nothing)
-        @test boson_density(swt; tol=1e-3) ≈ boson_density(swt′; tol=1e-3) rtol=1e-5
-        @test corrected_magnetic_moments(swt; tol=1e-3) ≈
-              corrected_magnetic_moments(swt′; tol=1e-3) rtol=1e-5
+        @test boson_density(swt; grid) ≈ boson_density(swt′; grid) atol=1e-12
+        @test corrected_magnetic_moments(swt; grid) ≈ corrected_magnetic_moments(swt′; grid) atol=1e-12
     end
 
     # ---- Modes :SUN and :dipole_uncorrected on the same s = 1/2 model ----
@@ -705,13 +709,12 @@ end
         rs = map((:dipole_uncorrected, :SUN)) do mode
             sys = canted_square(s, B; mode)
             swt = SpinWaveTheory(sys; measure=ssf_trace(sys; apply_g=false))
-            hf = Sunny.hartree_fock_correction(swt; tol)
-            tad = Sunny.tadpole_correction(swt; tol)
+            st = Sunny.StaticExpansion(swt; tol)
             return (; ε = dispersion(swt, qs),
                       E = corrected_energy_per_site(swt; tol),
                       n = boson_density(swt; tol),
-                      δE = [hf.δE, tad.δE],
-                      εc = dispersion(Sunny.swt_with_vacuum(swt; correction=[hf.terms2; tad.terms2]), qs),
+                      E4 = st.E4,
+                      εc = dispersion(Sunny.swt_with_vacuum(swt; correction=st.terms2), qs),
                       Σ = Sunny.cubic_self_energy(swt, qs; η=0.05, grid=(8, 8, 1)),
                       I = corrected_intensities(swt, qs, :one_loop; energies=range(0, 3, 61), η=0.1,
                                                       grid=(26, 26, 1)).data)
@@ -779,7 +782,7 @@ end
     # `corrected_channels` does; only the regulator η is then left over.
     swt = SpinWaveTheory(canted_square(1, 3); measure=nothing)
     # Without a measure the one-loop pieces still build, and intensities refuse
-    @test size(Sunny.OneLoop(swt; η=0.1, grid=(4, 4, 1)).δc) == (2Sunny.nbands(swt), 0)
+    @test size(Sunny.OneLoop(swt; η=0.1, grid=(4, 4, 1)).st.δc) == (2Sunny.nbands(swt), 0)
     @test_throws "No observables" corrected_intensities(swt, [[0, 0, 0]], :one_loop; energies=0:0.1:1, η=0.1)
     # The automatic loop grid scales inversely with the energy step, with the
     # non-dispersing c axis left at one point and a floor of 4 elsewhere.
@@ -791,9 +794,7 @@ end
     @test_throws "must be positive" Sunny.OneLoop(swt; η=-0.1)
     @test_throws "Expected `grid` of form" boson_density(swt; grid=1e-3)
     let grid = (8, 8, 1)
-        t2 = [Sunny.hartree_fock_correction(swt; grid).terms2
-              Sunny.tadpole_correction(swt; grid).terms2]
-        δ = Sunny.static_self_energy(swt, [[0, 0, 0]], t2)[2]
+        δ = Sunny.static_self_energy(swt, [[0, 0, 0]], Sunny.StaticExpansion(swt; grid).terms2)[2]
         @test δ > 1e3
         @test abs(δ + real(Sunny.cubic_self_energy(swt, [[0, 0, 0]]; η=1e-8, grid)[2])) < 1e-8 * δ
     end
@@ -810,7 +811,7 @@ end
     # below is invariant under rotation about ẑ, so the in-plane moment of this
     # easy-plane ferromagnet leaves a zero mode at 𝐪 = 0, while the cubic and
     # linear vertices vanish identically by that same symmetry. That leaves
-    # `anisotropy_correction` to cancel the mean field on its own -- which it
+    # the sub-leading words to cancel the mean field on their own -- which they
     # can only do because `hamiltonian_monomials` keeps exactly one order in
     # 1/s per word. Since a perturbation of the quadratic form opens a gap like
     # its square root, expanding the anisotropy exactly instead, thereby
@@ -826,9 +827,10 @@ end
         @test maximum(abs(t.c) for t in Sunny.cubic_monomials(sw)) < 1e-12
         @test maximum(abs(t.c) for t in Sunny.lswt_correction_monomials(sw, Val{1}()); init=0.0) < 1e-12
         ε = dispersion(sw, [[0, 0, 0]])[1]
-        mf = Sunny.hartree_fock_correction(sw; tol).terms2
+        st = Sunny.StaticExpansion(sw; tol)
+        mf = Sunny.wick_reduce(Sunny.quartic_monomials(sw), st.g, nothing, Val{2}())
         resid(t2) = Sunny.static_self_energy(sw, [[0, 0, 0]], t2)[1] * ε
-        @test abs(resid([mf; Sunny.anisotropy_correction(sw).terms2])) < 1e-7 < abs(resid(mf))
+        @test abs(resid(st.terms2)) < 1e-7 < abs(resid(mf))
     end
 end
 
@@ -854,12 +856,9 @@ end
     # zero-point fluctuations. Unlike the collinear case the cubic monomials are
     # individually nonzero, so their cancellation here tests their relative
     # phases.
-    tad = Sunny.tadpole_correction(swt; tol=1e-3)
-    @test maximum(t -> abs(t.c), tad.terms2) < 1e-6
-    @test abs(tad.δE) < 1e-12
-
-    terms2 = [Sunny.hartree_fock_correction(swt; tol=1e-3).terms2; tad.terms2]
-    δ = Sunny.static_self_energy(swt, q, terms2)[:]
+    st = Sunny.StaticExpansion(swt; tol=1e-3)
+    @test norm(st.w) < 1e-5
+    δ = Sunny.static_self_energy(swt, q, st.terms2)[:]
     Σs = map(nk -> Sunny.cubic_self_energy(swt, q; η=0.02, grid=(nk, nk, 1))[:], (24, 48))
 
     # The self-energy converges like 1/nk, so a Richardson step gives the O(1/s)
@@ -900,7 +899,7 @@ end
     swt2 = SpinWaveTheory(sys; measure=ssf_trace(sys; apply_g=false))
     qs2 = [[0.476, 0, 0], [0.375, 0.125, 0]]
 
-    δc = Sunny.observable_corrections(swt2; v=Sunny.tadpole_correction(swt2; grid).v, grid)
+    δc = Sunny.StaticExpansion(swt2; grid).δc
     refs = static_weights(swt2, qs2, δc)
     comms = static_weights(swt2, qs2, δc; metric=true)
 

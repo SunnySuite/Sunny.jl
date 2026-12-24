@@ -50,11 +50,6 @@ end
 observable_monomials(swt::SpinWaveTheory, μ, ::Val{K}) where K =
     reduce(vcat, observable_monomials(swt, μ, i, Val{K}()) for i in 1:nsites(swt.sys))
 
-# The monomials of K bosons of every observable. Those of K = 3 and 4 are what a
-# correction to the one-magnon and two-magnon amplitudes contract.
-all_observable_monomials(swt::SpinWaveTheory, ::Val{K}) where K =
-    reduce(vcat, (observable_monomials(swt, μ, Val{K}()) for μ in 1:num_observables(swt.measure)); init=BosonMonomial{K}[])
-
 # Monomials of `K` bosons in the expansion of the spin component α of site i, in
 # the local frame. For an entangled system, `bi` selects a bare site of the unit
 # i. Unlike `observable_monomials`, which describes what `measure` reads out and

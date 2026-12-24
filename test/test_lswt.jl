@@ -596,7 +596,7 @@ end
               boson_density(SpinWaveTheory(sys_ref; measure=nothing); grid)[1]
         @test corrected_magnetic_moments(SpinWaveTheory(sys; measure=nothing); grid)[1] ≈
               corrected_magnetic_moments(SpinWaveTheory(sys_ref; measure=nothing); grid)[1]
-        δc = Sunny.observable_corrections(SpinWaveTheory(sys; measure=ssf_trace(sys)); grid)
+        δc = Sunny.StaticExpansion(SpinWaveTheory(sys; measure=ssf_trace(sys)); grid).δc
         @test all(isfinite, δc)
     end
 end
@@ -667,7 +667,7 @@ end
             # Hermitian
             n = 2Sunny.nbands(swt)
             H = Sunny.accum_table!(zeros(ComplexF64, n, n), swt.quadratic_table, q)
-            @test H ≈ Sunny.accum_quadratic!(zeros(ComplexF64, n, n), swt.monomials.quadratic, q)
+            @test H ≈ Sunny.accum_quadratic!(zeros(ComplexF64, n, n), swt.quadratic, q)
             @test H == H'
         end
     end

@@ -140,7 +140,7 @@
         @test maximum(abs, [t.c for t in Sunny.cubic_monomials(swt)]; init=0.0) < 1e-12
         @test isempty(Sunny.quartic_monomials(swt))
         # Exactly zero at any tolerance, there being no term left to integrate
-        @test iszero(Sunny.hartree_fock_correction(swt; tol=0.1).δE)
+        @test iszero(Sunny.StaticExpansion(swt; tol=0.1).E4)
         @test iszero(boson_density(swt; tol=0.1))
 
         # Mode :dipole keeps one band, and RCS makes it the exact gap to the
@@ -230,8 +230,7 @@ end
 
         # Onsite ⟨b†b⟩ and ⟨bb⟩, from which ⟨n̂²⟩ = ⟨n̂⟩² + ⟨n̂⟩(1+⟨n̂⟩) + |Δ|²
         o = Sunny.Vec3(0, 0, 0)
-        g = Sunny.contractions(swt, [Sunny.BosonMonomial(1.0+0im, as, (o, o)) for i in 1:L for as in ((L+i, i), (i, i))],
-                               tol)
+        g = Sunny.contractions(swt, tol)
         ss = [swt.sys.κs[i] for i in 1:L]
         n = [real(g(L+i, i, o)) for i in 1:L]
         n2 = [n[i]^2 + n[i] * (1 + n[i]) + abs2(g(i, i, o)) for i in 1:L]
@@ -240,7 +239,7 @@ end
         # correlations at distances below `nq`, leaving only the onsite ones
         # above.
         qs = vec([[(a - 0.5)/nq, (b - 0.5)/nq, 0] for a in 1:nq, b in 1:nq])
-        δc = Sunny.observable_corrections(swt; tol)
+        δc = Sunny.observable_corrections(swt, nothing, g)
         harm = sum(static_weights(swt, qs, nothing)) / length(qs)
         transverse = sum(static_weights(swt, qs, δc; drop=true)) / length(qs)
 
@@ -335,8 +334,10 @@ end
         function corrected_weight(swt, ε)
             L = Sunny.nbands(swt)
             ol = Sunny.OneLoop(swt; η=1e-3, grid=(1, 1, 1))
-            ol = Sunny.OneLoop(ol.swt, ol.η, ol.grid, ol.bin_width, scaled(ol.terms3, ε), ol.terms4,
-                               scaled(ol.terms2, ε^2), ε^2 * ol.δc, map(ts -> scaled(ts, ε^2), ol.δpair))
+            (; st) = ol
+            st = Sunny.StaticExpansion(st.g, scaled(st.terms3, ε), st.terms4, st.w, scaled(st.terms2, ε^2), st.E4, ε^2 * st.δc,
+                                       map(ts -> scaled(ts, ε^2), st.δpair))
+            ol = Sunny.OneLoop(ol.swt, ol.η, ol.grid, ol.bin_width, st)
             se = Sunny.SelfEnergy(ol, [0, 0, 0])
             # The row of the bath for the pair amplitude, by ε
             d = 2L + 1
@@ -439,12 +440,11 @@ end
     # Every Nambu correlation, including the anomalous ones
     o = Sunny.Vec3(0, 0, 0)
     tol = 1e-8
-    g = Sunny.contractions(swt, [Sunny.BosonMonomial(1.0+0im, (a, a′), (o, o)) for a in 1:2L for a′ in 1:2L], tol)
+    g = Sunny.contractions(swt, tol)
     @test [g(a, a′, o) for a in 1:2L, a′ in 1:2L] ≈ [expect(bop(a)*bop(a′)) for a in 1:2L, a′ in 1:2L] atol=1e-7
 
     # One contraction of H₄ gives the mean-field form, two the constant
     terms4 = Sunny.quartic_monomials(swt)
-    g = Sunny.contractions(swt, terms4, tol)
     terms2 = Sunny.wick_reduce(terms4, g, nothing, Val{2}())
     δE = -Sunny.wick_expectation(terms4, g, nothing; nfactors=2)
     H4 = expand(bop, terms4, dim)
@@ -466,7 +466,6 @@ end
     # quadratic Q; a commutator of two linear operators is a c-number, so this
     # pins the three cubic pairings exactly rather than to integration accuracy.
     terms3 = Sunny.cubic_monomials(swt)
-    g = Sunny.contractions(swt, terms3, tol)
     ℓ = Sunny.nambu_vector(Sunny.wick_reduce(terms3, g, nothing, Val{1}()), L, 1e-6)
     H3raw = expand(bop, terms3, dim)
     H3mf = sum(a -> ℓ[a] * bop(a), 1:2L)
@@ -664,7 +663,8 @@ end
         # LSWT's own coefficients: A₁ of the word b†b and A₂ of the anomalous b†b†
         H = zeros(ComplexF64, 2, 2)
         Sunny.hamiltonian_matrix!(H, swt, zero(Sunny.Vec3))
-        (; terms2, δE) = Sunny.anisotropy_correction(swt)
+        terms2 = Sunny.lswt_correction_monomials(swt, Val{2}())
+        δE = real(Sunny.wick_expectation(Sunny.lswt_correction_monomials(swt, Val{0}()), nothing, nothing))
         coef(as) = sum(t.c for t in terms2 if t.as == as; init=0.0im)
 
         ℓ = mode == :dipole ? 0 : -binomial(k, 2)/2s
@@ -747,7 +747,7 @@ end
     # μ = -g𝐒 rather than the spin dipole is what makes it μ = -∂E/∂B.
     #
     # The tilt also corrects the amplitude for creating one magnon, at relative order
-    # 1/s. Here `observable_corrections` displaces the boson as b → b + v within the
+    # 1/s. Here `StaticExpansion` displaces the boson as b → b + v within the
     # untilted frame, whereas re-expressing the transverse spin components about the
     # tilted axis rotates the observable vectors. The rotation is exact in the tilt
     # angle while the displacement is linear in it, so their difference must be smaller
@@ -760,7 +760,8 @@ end
         B = 3s
         sys = canted_square(s, B)
         swt = SpinWaveTheory(sys; measure=ssf_trace(sys; apply_g=false))
-        tad = Sunny.tadpole_correction(swt; tol=1e-6)
+        st = Sunny.StaticExpansion(swt; tol=1e-6)
+        v = st.w[1:2]
         corrected = corrected_magnetic_moments(swt; tol=1e-6)
         δmz = sum(i -> (corrected[1, 1, 1, i] - magnetic_moments(sys)[1, 1, 1, i])[3], 1:2) / 2
         # Only the 1/s part of the energy, since `δmz` is likewise only the correction to
@@ -772,13 +773,12 @@ end
         end
         δzp = -(zp(B + 1e-4) - zp(B - 1e-4)) / 2e-4
 
-        δc = Sunny.observable_corrections(swt; v=tad.v, tol=1e-4) -
-             Sunny.observable_corrections(swt; tol=1e-4)
+        δc = st.δc - Sunny.observable_corrections(swt, nothing, st.g)
         (err, mag) = (0.0, 0.0)
         for i in 1:2
             σ = √(2swt.sys.κs[i])
             # The tilted axis in the local frame, where LSWT's is ẑ
-            tilt = Sunny.Vec3(σ*real(tad.v[i]), σ*imag(tad.v[i]), swt.sys.κs[i])
+            tilt = Sunny.Vec3(σ*real(v[i]), σ*imag(v[i]), swt.sys.κs[i])
             Rot = Sunny.rotation_between_vectors([0, 0, 1], tilt)
             for μ in 1:3
                 O = Sunny.local_observable(swt.sys, swt.vacuum.frames, swt.measure, μ, i)
@@ -804,8 +804,8 @@ end
     # ---- The tadpole sourced by an anisotropy alone ----
 
     # An onsite anisotropy sources the tadpole on its own, because the quantum
-    # correction δE₀ that `anisotropy_correction` makes to the classical energy depends
-    # on the direction of the moment. The linear monomial that `tadpole_correction` adds
+    # correction δE₀ that the sub-leading words make to the classical energy depends
+    # on the direction of the moment. The linear monomial that the tadpole adds
     # to its source ℓ must therefore be the gradient of δE₀. Displacing the boson by v
     # tilts the moment to (Sˣ, Sʸ) = σ(Re v, Im v) in the local frame, and a linear term
     # c b† + h.c. contributes 2 Re(c v̄), so the gradient is 2(Re c, Im c)/σ. The
@@ -822,7 +822,7 @@ end
     end
     swt = anisotropic_site([0.3, 0.5, 0.8])
     Rloc = swt.vacuum.frames[1]
-    δE₀(n) = Sunny.anisotropy_correction(anisotropic_site(n)).δE
+    δE₀(n) = real(Sunny.wick_expectation(Sunny.lswt_correction_monomials(anisotropic_site(n), Val{0}()), nothing, nothing))
     # Tilting n by t along a transverse axis of the local frame moves that component of
     # the dipole by s t, to first order
     grad = [(δE₀(normalize(Rloc[:, 3] + 1e-5*Rloc[:, k])) - δE₀(normalize(Rloc[:, 3] - 1e-5*Rloc[:, k]))) / (2e-5 * 3)
@@ -845,7 +845,7 @@ end
     # pair of matrices can be compared.
     swt = SpinWaveTheory(canted_square(1, 3); measure=nothing)
     L = Sunny.nbands(swt)
-    terms2 = Sunny.hartree_fock_correction(swt; tol).terms2
+    terms2 = Sunny.mean_field_correction(swt, Sunny.quartic_monomials(swt), Sunny.contractions(swt, tol))
     bar(m) = mod1(m + L, 2L)
     function mean_field_matrix(q)
         H = zeros(ComplexF64, 2L, 2L)

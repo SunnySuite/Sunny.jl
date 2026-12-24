@@ -5,7 +5,14 @@
 # ---- Brillouin-zone quadrature ----
 
 # The quadrature of the static corrections: the dimensions `grid`, or else
-# adaptive cubature to the relative tolerance `tol`
+# adaptive cubature to the relative tolerance `tol`. Adaptive cubature is the
+# default because a Goldstone mode makes the boson density and the ordered
+# moments singular as 1/ω ~ 1/|𝐪|, which a uniform grid integrates with an error
+# of only O(1/n) in 2D and O(1/n²) in 3D. On the square-lattice antiferromagnet
+# a 128² grid leaves an error of 1%, whereas cubature reaches 1e-5 in about the
+# same time. The zero-point energy has only a |𝐪| cusp, which a grid handles
+# about as well. The loop integrals of the dynamical corrections use a grid
+# regardless, on which the mean fields must then also be summed.
 static_quadrature(swt, grid; tol) = isnothing(grid) && isnothing(swt.vacuum.grid) ? tol : checked_grid(swt, grid)
 
 # Grid dimensions normalized to `Int`. A self-consistent vacuum was solved on a

@@ -6,7 +6,7 @@
 # The quadratic Hamiltonian has two parts. The quadratic words of each spin,
 # weighted by the molecular field of all the others, are local and independent
 # of 𝐪, and are compiled into the `QuadraticTable` with the other couplings,
-# including its monomial list `swt.monomials.quadratic`. The linear words of
+# including its monomial list `swt.quadratic`. The linear words of
 # pairs of spins couple every pair of sites, and are applied as
 #
 #     H_E(𝐪) = T(𝐪)† Ã(𝐪) T(𝐪).
@@ -24,7 +24,7 @@
 # same operator by FFT, through an `EwaldOperator`.
 #
 # A `QuadraticEwald` holds only this pair term, which is not among the monomials
-# of `swt.monomials`. The cubic and quartic terms of the dipole-dipole
+# of `swt.quadratic`. The cubic and quartic terms of the dipole-dipole
 # interaction are not built at all, so the 1/s corrections refuse it.
 struct QuadraticEwald
     cache  :: EwaldTensorCache

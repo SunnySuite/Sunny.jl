@@ -119,7 +119,7 @@ end
 """
     accum_observable_corrections!(u, swt::SpinWaveTheory, q_global, δc)
 
-Adds the coefficients `δc` of [`observable_corrections`](@ref) to the linearized
+Adds the coefficients `δc` of `StaticExpansion` to the linearized
 observables `u` of `observable_vectors!`, which stores the coefficient of
 the boson operator labeled `a` in `u[ā, μ]`, where `ā = mod1(a+L, 2L)`.
 """
