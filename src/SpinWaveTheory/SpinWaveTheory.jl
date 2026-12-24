@@ -136,7 +136,8 @@ function swt_with_vacuum(swt::SpinWaveTheory; frames=swt.vacuum.frames, correcti
     if frames !== swt.vacuum.frames
         tilted = clone_system(sys)
         for (i, site) in enumerate(eachsite(tilted))
-            iszero(frames[i]) || set_dipole!(tilted, frames[i][:, 3], site)
+            iszero(frames[i]) && continue
+            frames[i] isa Mat3 ? set_dipole!(tilted, frames[i][:, 3], site) : set_coherent!(tilted, frames[i][:, end], site)
         end
         swt = swt_build(sys, frames, energy_per_site(tilted), measure, regularization)
     end
@@ -274,7 +275,8 @@ function local_interactions(sys::System{0}, frames::Vector{Mat3}, i; twist=nothi
 end
 
 # In mode :SUN every pair coupling is decomposed into tensor products A ⊗ B,
-# and the onsite coupling absorbs the Zeeman term of each bare site of the unit.
+# besides its scalar part, and the onsite coupling absorbs the Zeeman term of
+# each bare site of the unit.
 function local_interactions(sys::System, frames::Vector{Matrix{ComplexF64}}, i)
     U = frames[i]
     int = interactions_at(sys, i)
@@ -289,7 +291,7 @@ function local_interactions(sys::System, frames::Vector{Matrix{ComplexF64}}, i)
         Uj = frames[j]
         data = [(Hermitian(U'*A*U), Hermitian(Uj'*B*Uj)) for (A, B) in pair_coupling_tensor_data(pc, Ni, Nj)]
         general = TensorDecomposition(spin_matrices_of_dim(; N=Ni), spin_matrices_of_dim(; N=Nj), data)
-        PairCoupling(pc.bond, 0.0, 0.0, 0.0, general)
+        PairCoupling(pc.bond, pc.scalar, 0.0, 0.0, general)
     end
     return Interactions(Hermitian(U' * onsite * U), pair)
 end

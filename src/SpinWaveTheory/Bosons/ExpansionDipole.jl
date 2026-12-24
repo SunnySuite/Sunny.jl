@@ -43,14 +43,8 @@
 # and the sub-leading part of a product is the sum of the products of one
 # sub-leading factor with the leading others. Then the truncation rule of this
 # file is that the term of K bosons keeps the leading part only, for K ≥ 3, and
-# also the sub-leading part, for K ≤ 2.
-#
-# The terms are
-#
-#   * the Zeeman coupling +𝐁⋅𝐒 and the bilinear exchange 𝐒ᵢ⋅J𝐒ⱼ, products of
-#     spin components, whose sub-leading words of at most two bosons vanish;
-#   * the onsite anisotropy, a single Stevens polynomial;
-#   * the biquadratic exchange, the product of the quadrupoles of its two sites.
+# also the sub-leading part, for K ≤ 2. The products are those of the couplings
+# of `foreach_coupling`, assembled by `hamiltonian_monomials` in Couplings.jl.
 #
 # LSWT is the leading part of the term of two bosons, and is evaluated at the
 # coefficients as stored, which in mode :dipole carry the renormalization λ_k of
@@ -74,86 +68,48 @@
 # `tadpole_correction` only away from the classical minimum.
 
 
-# Monomials of the term of K bosons of the Hamiltonian in the dipole modes,
-# about the structure whose local frames are `frames`, beyond LSWT if
-# `beyond_lswt`. For K ≥ 3, which LSWT does not contain, that is the whole term,
-# kept at leading order; for K ≤ 2 it is the sub-leading part only, the O(1/s)
-# correction to LSWT. Without `beyond_lswt` the K = 2 term is the LSWT
-# Hamiltonian itself, which `QuadraticTable` compiles. For `twist`, see
-# `local_interactions`.
+# The couplings in the dipole modes, in the Stevens basis of each rank: the
+# Zeeman coupling, the onsite anisotropy rank by rank, the bilinear exchange,
+# and the biquadratic exchange between quadrupoles. The scalar part of a pair
+# coupling is the coupling of rank 0 ⊗ rank 0. Since (𝒪_1^1, 𝒪_1^0,
+# 𝒪_1^-1) = (Sˣ, Sᶻ, Sʸ), the Zeeman coupling and the exchange are those of
+# rank 1, permuted from Cartesian order. A spin component has no sub-leading
+# word of at most two bosons, Sᶻ = s - b†b and the one-boson words of S± being
+# exact, so those of the Zeeman coupling and the exchange vanish.
 #
 # Some cubic words survive only away from a classical energy minimum. The cubic
 # part of a transverse component, multiplying the classical Sᶻ of its partner or
 # the Zeeman field, sums over the bonds of a site to its transverse effective
 # field, which vanishes at a minimum exactly as H₁ does. These are retained
 # because tadpole relaxation moves the structure off that minimum.
-function hamiltonian_monomials(sys::System, frames::Vector{Mat3}, ::Val{K}; beyond_lswt=false, twist=nothing) where K
-    L = nsites(sys)
-    rcs = sys.mode == :dipole
-
-    # The leading and sub-leading part, at each number of bosons, of the local
-    # operator `O` at site i. The number of bosons is kept static, as in
-    # `append_products!`.
-    counts = ntuple(p -> Val{p-1}(), Val{K+1}())
-    function words(O, i)
-        (lead, sub) = stevens_words(O, √(2sys.κs[i]), rcs)
-        return (map(v -> local_word_monomials(lead, i, L, v), counts),
-                map(v -> local_word_monomials(sub, i, L, v), counts))
-    end
-    leading_only(w) = (w[1], map(_ -> BosonMonomial{0}[], w[2]))
-    axes = (Vec3(1, 0, 0), Vec3(0, 1, 0), Vec3(0, 0, 1))
-    spins = [map(r -> leading_only(words(spin_component(r), i)), axes) for i in 1:L]
-    quads = [ntuple(q -> words(quadrupole(q), i), 5) for i in 1:L]
-
-    # The kept part of the term of K bosons of the product of factors (A, B), on
-    # sites whose cells are offset by n, with coefficient c
-    terms = BosonMonomial{K}[]
-    keep_lead = !beyond_lswt || K >= 3
-    keep_sub = beyond_lswt && K <= 2
-    function add_product!(c, (Al, As), (Bl, Bs), n)
-        keep_lead && append_products!(terms, c, Al, Bl, n)
-        if keep_sub
-            append_products!(terms, c, As, Bl, n)
-            append_products!(terms, c, Al, Bs, n)
-        end
-    end
-    function add_local!((Al, As))
-        keep_lead && append!(terms, Al[K+1])
-        keep_sub && append!(terms, As[K+1])
-    end
-
-    for i in 1:L
+function foreach_coupling(onsite, pair, sys::System, frames::Vector{Mat3}; twist=nothing)
+    p = SVector(1, 3, 2)
+    for i in 1:nsites(sys)
         int = local_interactions(sys, frames, i; twist)
         B = frames[i]' * (sys.gs[i]' * sys.extfield[i])
-        add_local!(leading_only(words(spin_component(B), i)))
-        iszero(int.onsite) || add_local!(words(int.onsite, i))
-
-        for coupling in int.pair
-            (; isculled, bond) = coupling
-            isculled && break
-            (j, n) = bond_target(sys, i, bond)
-            # Component a of 𝐒_i times the spin component (J 𝐒_j)_a
-            J = coupling.bilin
-            if !iszero(J)
-                for a in 1:3
-                    r = (J::Mat3)[a, :]
-                    iszero(r) || add_product!(1, spins[i][a], leading_only(words(spin_component(r), j)), n)
-                end
-            end
-            # Quadrupole p of site i times quadrupole q of site j
-            Kq = coupling.biquad
-            if !iszero(Kq)
-                for p in 1:5, q in 1:5
-                    iszero(Kq[p, q]) || add_product!(Kq[p, q], quads[i][p], quads[j][q], n)
-                end
-            end
+        iszero(B) || onsite(i, B[p])
+        for (_, c) in stevens_ranks(int.onsite)
+            iszero(c) || onsite(i, c)
+        end
+        for pc in int.pair
+            pc.isculled && break
+            (j, n) = bond_target(sys, i, pc.bond)
+            iszero(pc.scalar) || pair(i, j, n, SMatrix{1, 1}(pc.scalar))
+            iszero(pc.bilin) || pair(i, j, n, (pc.bilin::Mat3)[p, p])
+            iszero(pc.biquad) || pair(i, j, n, pc.biquad::Mat5)
         end
     end
+end
 
-    # Merged because the cubic list is contracted once per loop wavevector, the
-    # innermost loop of the whole calculation, and because the quartic list is
-    # Wick decoupled term by term
-    return merge_monomials(terms)
+# The leading and sub-leading parts of the local operator c ⋅ 𝒪_k at site i,
+# for Stevens coefficients c of rank k, each as its monomials of 0, 1, …, K
+# bosons. The number of bosons is kept static, as in `append_products!`.
+function coupling_words(sys::System, ::Vector{Mat3}, c, i, ::Val{K}; M=1) where K
+    (lead, sub) = stevens_words(stevens_expansion_of_single_rank(c), √(2sys.κs[i]), sys.mode == :dipole)
+    counts = ntuple(p -> Val{p-1}(), Val{K+1}())
+    L = nsites(sys)
+    return (map(v -> local_word_monomials(lead, i, L, v), counts),
+            map(v -> local_word_monomials(sub, i, L, v), counts))
 end
 
 # Monomials of the sub-leading part of the term of K ≤ 2 bosons, the O(1/s)
@@ -163,6 +119,7 @@ end
 # ExpansionSUN.jl.
 function lswt_correction_monomials(swt::SpinWaveTheory, k::Val{K}) where K
     @assert K <= 2
+    swt.sys.mode == :SUN && return BosonMonomial{K}[]
     return hamiltonian_monomials(swt.sys, swt.vacuum.frames, k; beyond_lswt=true)
 end
 

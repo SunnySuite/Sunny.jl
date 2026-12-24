@@ -32,14 +32,14 @@
 # symmetry follows from H22(𝐪) = H11(-𝐪)ᵗ and H12(𝐪) = H12(-𝐪)ᵗ.
 #
 # The expansion is about the Gaussian state of `swt`, its vacuum; see Vacuum.jl.
-# Static corrections are contractions in it (StaticCorrections.jl), the cubic
-# vertex gives a frequency-dependent self-energy (SelfEnergy.jl), and
-# CorrectedIntensities.jl resums both into the structure factor. The test suite
+# Static corrections are contractions in it (StaticCorrections.jl), a modified
+# vacuum replaces the harmonic one (ModifiedVacuum.jl), the cubic vertex gives a
+# frequency-dependent self-energy (SelfEnergy.jl), and CorrectedIntensities.jl
+# resums both into the structure factor. The test suite
 # certifies every term by comparing to exact diagonalization of a cluster with
 # anisotropic interactions and readouts.
 #
-#     Vacuum       to_one_step_vacuum, to_self_consistent_vacuum,
-#                  GoldstonePin
+#     Vacuum       to_one_step_vacuum, to_self_consistent_vacuum
 #     Spectra      corrected_intensities, dressed_poles_on_shell,
 #                  dressed_poles_static
 #     Statics      corrected_energy_per_site, variational_energy_per_site,

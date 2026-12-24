@@ -170,6 +170,3 @@ end
 # the one-boson words of S±.
 spin_component(r) = stevens_expansion_of_single_rank((r[1], r[3], r[2]))
 spin_component_words(r, x) = first(stevens_words(spin_component(r), x, false))
-
-# The Stevens expansion of the quadrupole 𝒪_2^q
-quadrupole(q) = stevens_expansion_of_single_rank(ntuple(p -> p == q ? 1.0 : 0.0, Val{5}()))

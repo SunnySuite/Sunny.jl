@@ -101,56 +101,45 @@ function local_monomials(A, i, off, ::Val{nb}, Nf, L, M=1) where nb
     return terms
 end
 
-# Monomials of the K-boson term of the expansion in mode :SUN, about the
-# structure whose local frames are `frames`. Each onsite coupling, into which
-# `local_interactions` absorbs the Zeeman term, contributes its K-boson word
-# directly. Each pair coupling A_i ⊗ B_j contributes every split of the K bosons
-# between its two sites; all K+1 of them carry the same power M^{2-K/2}, so all
-# are kept. See `local_monomials` for `M`, which is 1 in every use outside the
-# tests. For an entangled system, the bilinear exchange between units is held by
-# its uncontracted system, and expands in the local-frame spin operators of the
-# bare atoms.
+# The couplings in mode :SUN, in the basis of matrix units. Each onsite
+# coupling, into which `local_interactions` absorbs the Zeeman term, is a matrix
+# A, with coefficients vec(A). Each pair coupling c 1 ⊗ 1 + Σₖ Aₖ ⊗ Bₖ, with
+# scalar part c, has coefficients Y = c vec(1) vec(1)ᵀ + Σₖ vec(Aₖ) vec(Bₖ)ᵀ,
+# and every split of its K bosons between the two sites carries the same power
+# M^{2-K/2}, so all are kept. For an entangled system, the bilinear exchange
+# between units is held by its uncontracted system, and expands in the
+# local-frame spin operators of the bare atoms.
 #
 # The K = 2 term is the LSWT Hamiltonian itself, which `QuadraticTable` compiles
 # for `hamiltonian_matrix!`. There is no remainder beyond LSWT at K ≤ 2, as
 # explained above.
-function hamiltonian_monomials(sys::System, frames::Vector{Matrix{ComplexF64}}, ::Val{K}; beyond_lswt=false, M=1) where K
-    beyond_lswt && K <= 2 && return BosonMonomial{K}[]
-    @assert allequal(sys.Ns)
-    Nf = sys.Ns[1] - 1
-    L = Nf * nsites(sys)
-    o = zero(Vec3)
-
-    terms = BosonMonomial{K}[]
-    words(A, i) = ntuple(p -> local_monomials(A, i, o, Val{p-1}(), Nf, L, M), Val{K+1}())
-    add_pair!(A, i, B, j, n) = append_products!(terms, 1, words(A, i), words(B, j), n)
-
+function foreach_coupling(onsite, pair, sys::System, frames::Vector{Matrix{ComplexF64}}; twist=nothing)
+    @assert isnothing(twist) && allequal(sys.Ns)
+    outer(A, B) = vec(A) * transpose(vec(B))
     for i in 1:nsites(sys)
         int = local_interactions(sys, frames, i)
-        append!(terms, local_monomials(int.onsite, i, o, Val{K}(), Nf, L, M))
-
-        for coupling in int.pair
-            (; isculled, bond) = coupling
-            isculled && break
-            (j, n) = bond_target(sys, i, bond)
-            for (A, B) in coupling.general.data
-                add_pair!(A, i, B, j, n)
-            end
+        onsite(i, vec(Matrix(int.onsite)))
+        Id = Matrix{ComplexF64}(I, size(int.onsite))
+        for pc in int.pair
+            pc.isculled && break
+            (j, n) = bond_target(sys, i, pc.bond)
+            Y = sum(((A, B),) -> outer(A, B), pc.general.data; init=pc.scalar * outer(Id, Id))
+            iszero(Y) || pair(i, j, n, Y)
         end
     end
-
     if is_entangled(sys)
         foreach_entangled_bilinear_term(sys) do i, j, bi, bj, J, n
             (Si, Sj) = (local_spin_ops(sys, frames[i], bi), local_spin_ops(sys, frames[j], bj))
-            for α in 1:3, β in 1:3
-                iszero(J[α, β]) || add_pair!(J[α, β] * Si[α], i, Sj[β], j, n)
-            end
+            pair(i, j, n, sum(J[α, β] * outer(Si[α], Sj[β]) for α in 1:3, β in 1:3))
         end
     end
+end
 
-    # Merged because the cubic list is contracted once per loop wavevector, the
-    # innermost loop of the whole calculation, and because the quartic list is
-    # Wick decoupled term by term. Both are several times longer here than their
-    # dipole-mode counterparts.
-    return merge_monomials(terms)
+# The words of the local operator with matrix-unit coefficients c at site i, as
+# its monomials of 0, 1, …, K bosons, all leading. See `local_monomials` for M.
+function coupling_words(sys::System, ::Vector{Matrix{ComplexF64}}, c, i, ::Val{K}; M=1) where K
+    Nf = sys.Ns[1] - 1
+    A = reshape(c, Nf + 1, Nf + 1)
+    lead = ntuple(p -> local_monomials(A, i, zero(Vec3), Val{p-1}(), Nf, Nf * nsites(sys), M), Val{K+1}())
+    return (lead, map(_ -> BosonMonomial{0}[], lead))
 end

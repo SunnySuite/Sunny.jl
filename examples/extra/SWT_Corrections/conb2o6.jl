@@ -172,29 +172,20 @@ fig9
 
 # ## Fig. 10: dynamical structure factor at 7 T
 #
-# The full one-loop spectrum along the path of the paper, here for the reduced
-# symmetric transverse coupling λs = 0.2. This lowers the top of the band, as in
-# the paper. A component of the momentum transfer along b reveals a weaker
-# "shadow" of the band shifted by Q along the chain. The dashed line is the
-# lower edge of the two-magnon continuum into which the magnon decays.
+# The full one-loop spectrum along the path of the paper. A component of the
+# momentum transfer along b reveals a weaker "shadow" of the band shifted by Q
+# along the chain. The dashed line is the lower edge of the two-magnon continuum
+# into which the magnon decays.
 
-# The transverse couplings are Jxx = Jzz (λs + λa) and Jyy = Jzz (λs - λa). The
-# best fit has λs = 1/4. Reduce it at fixed λa.
-λs = 0.2
-λa = (Jxx - Jyy) / 2Jzz
-(Jxx′, Jyy′) = Jzz .* (λs + λa, λs - λa)
-set_exchange!(sys, to_crystal([Jxx′ 0 0; 0 Jyy′ Jyz; 0 Jyz Jzz]), Bond(1, 2, [0, 0, 0]))
-
-grid_alt = loop_grid(sys, η)
-sc_alt = sc_vacuum(sys, 7; grid=grid_alt)
+sc = sc_vacuum(sys, 7; grid)
 # The paper takes k_b = 0.3 k_c. The shadow weight grows with k_b, and the data
 # show it with similar weight near Q and Q′, so k_b is fixed here at its value
 # at Q, where k_c = 2π/c. In r.l.u. of b, this is k_b = 0.3 b/c.
 qb = 0.3 * latvecs[2, 2] / latvecs[3, 3]
 path = q_space_path(cryst, [[0, qb, 0], [0, qb, 1], [0, qb, 2], [0, qb, 3]], 600; labels=["Γ", "Q", "Γ′", "Q′"])
 energies = range(0, 6, 601)
-res = corrected_intensities(sc_alt, path, :one_loop; energies, η, grid=grid_alt)
+res = corrected_intensities(sc, path, :one_loop; energies, η, grid)
 fig10 = Figure(size=(650, 450))
-ax = plot_intensities!(fig10[1, 1], res; colormap=:jet, colorrange=(0, 50), title="B = 7 T, λs = 0.2")
-lines!(ax, continuum_edge(sc_alt, [q[3] for q in path.qs]); color=:white, linestyle=:dash, linewidth=2)
+ax = plot_intensities!(fig10[1, 1], res; colormap=:jet, colorrange=(0, 50), title="B = 7 T")
+lines!(ax, continuum_edge(sc, [q[3] for q in path.qs]); color=:white, linestyle=:dash, linewidth=2)
 fig10

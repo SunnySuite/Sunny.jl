@@ -51,6 +51,11 @@ function correlation_key(a, a′, Δ::Vec3, L)
     return kadj < k ? (kadj, true) : (k, false)
 end
 
+# Canonical labels of the contractions of every pair of slots in `terms`, any
+# iterable of monomials
+contraction_keys(terms, L) = (first(correlation_key(as[p], as[q], ns[q] - ns[p], L))
+                              for (; as, ns) in terms for p in eachindex(as) for q in p+1:lastindex(as))
+
 # Connected two-point correlations of the vacuum of a quadratic Hamiltonian, at
 # the labels needed to contract the given monomials, and callable as `g(a, a′,
 # Δ)` in either convention of `correlation_key`. A displacement leaves connected
@@ -87,8 +92,7 @@ Contractions(g::Contractions, values) = Contractions(g.L, g.index, values, g.noi
 function contractions(swt::SpinWaveTheory, terms, tol)
     L = nbands(swt)
     index = Dict{Tuple{Int, Int, NTuple{3, Int}}, Int}()
-    for (; as, ns) in terms, p in eachindex(as), q in p+1:lastindex(as)
-        (k, _) = correlation_key(as[p], as[q], ns[q] - ns[p], L)
+    for k in contraction_keys(terms, L)
         get!(index, k, length(index) + 1)
     end
     keys = first.(sort!(collect(index); by=last))

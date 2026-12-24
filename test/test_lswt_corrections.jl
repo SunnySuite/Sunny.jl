@@ -303,6 +303,7 @@
             for c in int.pair
                 c.isculled && continue
                 @assert iszero(c.bond.n)
+                Hex += c.scalar * prom(I(N), c.bond.i) * prom(I(N), c.bond.j)
                 for (A, B) in c.general.data
                     Hex .+= prom(Matrix(A), c.bond.i) * prom(Matrix(B), c.bond.j)
                 end
@@ -532,11 +533,11 @@ end
         dispersion(Sunny.swt_with_vacuum(swt; correction=terms2), [[0.3, 0.1, 0]])
     end
     @test Zcs[1] ≈ Zcs[2] atol=1e-7
-    # The energy of a Gaussian state is stationary in the self-consistent
-    # vacuum, against scaling its correction, and lies below that of the
-    # harmonic vacuum, which is the harmonic energy plus ⟨H₄⟩ = -δE. At zero
-    # field the mean field only rescales H₂ and the two vacua coincide, so the
-    # structure is canted.
+    # The energy of a Gaussian state is stationary in the self-consistent vacuum,
+    # against scaling its correction, and lies below that of the harmonic vacuum
+    # about the same structure, which is the harmonic energy plus ⟨H₄⟩ = -δE. At
+    # zero field the mean field only rescales H₂ and the two vacua coincide, so
+    # the structure is canted.
     let grid = (16, 16, 1), swt = SpinWaveTheory(canted_square(1/2, 1.0); measure=nothing)
         # Re-expanding about a copy of the frames already in `swt` must
         # reproduce `swt` itself: those frames already carry its own gauge
@@ -546,36 +547,55 @@ end
             @test swt2.classical_energy ≈ swt.classical_energy
         end
         sc = to_self_consistent_vacuum(swt; grid)
-        E(λ) = variational_energy_per_site(Sunny.swt_with_vacuum(swt; correction=[Sunny.BosonMonomial(λ*t.c, t.as, t.ns) for t in sc.vacuum.correction]); grid)
+        # The vacuum about the relaxed structure with its correction scaled by
+        # λ, harmonic at λ = 0
+        scaled(λ) = Sunny.swt_with_vacuum(sc; correction=[Sunny.BosonMonomial(λ*t.c, t.as, t.ns) for t in sc.vacuum.correction])
+        E(λ) = variational_energy_per_site(scaled(λ); grid)
         @test abs(E(1 + 1e-3) - E(1 - 1e-3)) / 2e-3 < 1e-6
         @test E(1) ≈ variational_energy_per_site(sc; grid) atol=1e-14
-        @test E(0) ≈ corrected_energy_per_site(swt; grid) - Sunny.hartree_fock_correction(swt; grid).δE atol=1e-12
+        # The variational energy pairs the couplings with Wick expectations,
+        # and the corrected energy takes ⟨H₂⟩ from the zero-point energy of the
+        # Bogoliubov modes. They agree, except that only the latter sees the
+        # `regularization`, which contributes in proportion, here ~1e-9.
+        @test E(0) ≈ corrected_energy_per_site(scaled(0); grid) - Sunny.hartree_fock_correction(scaled(0); grid).δE atol=1e-8
         # The corrected energy about a deformed vacuum subtracts the deformation
         # as a counterterm, and so is stationary about the harmonic vacuum
-        Ec(λ) = corrected_energy_per_site(Sunny.swt_with_vacuum(swt; correction=[Sunny.BosonMonomial(λ*t.c, t.as, t.ns) for t in sc.vacuum.correction]); grid)
-        @test Ec(0) ≈ corrected_energy_per_site(swt; grid) atol=1e-14
+        Ec(λ) = corrected_energy_per_site(scaled(λ); grid)
         @test abs(Ec(1e-3) - Ec(-1e-3)) / 2e-3 < 1e-6
         @test E(1) < E(0)
         # The self-consistent mean field gaps the Goldstone mode at the ordering
-        # wavevector, and a pin restores the harmonic one, which only the
-        # regularization gaps
-        gap(sw) = minimum(dispersion(sw, [[0, 0, 0]]))
-        pinned = to_self_consistent_vacuum(swt; grid, constraints=(Sunny.GoldstonePin([0, 0, 0]),))
-        @test gap(sc) > 0.1
-        @test gap(pinned) ≈ gap(swt) rtol=0.1
+        # wavevector
+        @test minimum(dispersion(sc, [[0, 0, 0]])) > 0.1
         # Calculations about the vacuum must use its grid explicitly
         @test Sunny.OneLoop(sc; η=0.1, grid).grid == grid
         @test_throws "Grid mismatch" Sunny.OneLoop(sc; η=0.1)
         @test_throws "Grid mismatch" variational_energy_per_site(sc)
-        # Relaxing the structure as well lowers the energy further
-        st = to_self_consistent_vacuum(swt; grid, relax_spins=true)
-        @test variational_energy_per_site(st; grid) < E(1)
+        # Relaxing the structure lowers the energy below that of the vacuum
+        # solved at the classical structure. At s = 1/2 the expansion in mode
+        # :SUN is that of the dipoles, so relaxing its coherent states reaches
+        # the same state. At s = 1 it lowers the energy also.
+        fixed(sw) = Sunny.self_consistent_vacuum(sw, sw.vacuum, grid; relax=false, scf_tol=1e-8, maxiters=200, memory=5)
+        @test E(1) < variational_energy_per_site(fixed(swt); grid)
+        let stS = to_self_consistent_vacuum(SpinWaveTheory(canted_square(1/2, 1.0; mode=:SUN); measure=nothing); grid)
+            @test variational_energy_per_site(stS; grid) ≈ E(1) atol=1e-12
+        end
+        let sw1 = SpinWaveTheory(canted_square(1, 1.0; mode=:SUN); measure=nothing)
+            E1(sw) = variational_energy_per_site(sw; grid)
+            @test E1(to_self_consistent_vacuum(sw1; grid)) < E1(fixed(sw1))
+        end
         # A result at another field seeds the solve, frames included, and
-        # reaches the same fixed point. Without relaxation the frames must agree.
-        st12 = to_self_consistent_vacuum(SpinWaveTheory(canted_square(1/2, 1.2); measure=nothing); grid, relax_spins=true)
-        st′ = to_self_consistent_vacuum(swt; grid, relax_spins=true, guess=st12)
-        @test variational_energy_per_site(st′; grid) ≈ variational_energy_per_site(st; grid) atol=1e-12
-        @test_throws "different spin directions" to_self_consistent_vacuum(swt; grid, guess=st12)
+        # reaches the same fixed point
+        st12 = to_self_consistent_vacuum(SpinWaveTheory(canted_square(1/2, 1.2); measure=nothing); grid)
+        st′ = to_self_consistent_vacuum(swt; grid, guess=st12)
+        @test variational_energy_per_site(st′; grid) ≈ E(1) atol=1e-12
+    end
+    # A ferromagnet against the field is an energy maximum. Its frequencies are
+    # real, so every iterate has a vacuum, but the fixed point is indefinite.
+    let sys = System(square_cryst, [1 => Moment(; s=1, g=1)], :dipole)
+        set_exchange!(sys, -1.0, Bond(1, 1, [1, 0, 0]))
+        set_field!(sys, [0, 0, 1])
+        set_dipole!(sys, [0, 0, 1], (1, 1, 1, 1))
+        @test_throws "do not stabilize" to_self_consistent_vacuum(SpinWaveTheory(sys; measure=nothing); grid=(8, 8, 1))
     end
     # The dispersion of the one-step vacuum is the on-shell shift
     # rediagonalized, so they agree to first order. A rhombic anisotropy

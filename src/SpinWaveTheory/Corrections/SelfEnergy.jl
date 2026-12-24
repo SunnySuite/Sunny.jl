@@ -401,9 +401,7 @@ function OneLoop(swt::SpinWaveTheory; energies=nothing, η, grid=auto_loop_grid(
     g = contractions(swt, Iterators.flatten((terms3, terms4, all_observable_monomials(swt, Val{3}()),
                                              all_observable_monomials(swt, Val{4}()))), grid)
     tad = isempty(terms3) ? nothing : tadpole(swt, terms3, g)
-    terms2 = [mean_field(terms4, g).terms2
-              isnothing(tad) ? BosonMonomial{2}[] : tad.terms2
-              anisotropy_correction(swt).terms2]
+    terms2 = [mean_field_correction(swt, g); isnothing(tad) ? BosonMonomial{2}[] : tad.terms2]
     δc = observable_corrections(swt, isnothing(tad) ? nothing : tad.w, g)
     δpair = observable_pair_corrections(swt, g)
     bin_width = η / 10
