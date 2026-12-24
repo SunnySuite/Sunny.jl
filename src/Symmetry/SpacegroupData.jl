@@ -73,21 +73,17 @@ function unique_spacegroup_type(symbol, latvecs; choice=nothing)
         error("Expected $allowed_str cell but got $received")
     end
 
-    # For monoclinic lattice systems, filter by axis setting
+    # For monoclinic lattice systems, filter by the unique axes that the cell
+    # admits, i.e., those perpendicular to the other two. An orthogonal cell
+    # admits every axis, and the symbol or `choice` must then select one.
     if cell_type(hall_std) == monoclinic
         _, _, _, α, β, γ = lattice_params(latvecs)
-        letter = if β≈90 && γ≈90
-            'a'
-        elseif α≈90 && γ≈90
-            'b'
-        else @assert α≈90 && β≈90
-            'c'
-        end
+        letters = [l for (l, ok) in zip("abc", (β≈90 && γ≈90, α≈90 && γ≈90, α≈90 && β≈90)) if ok]
         sgts = filter(sgts) do sgt
-            return letter == first(replace(sgt.choice, "-" => ""))
+            return first(replace(sgt.choice, "-" => "")) in letters
         end
         if isempty(sgts)
-            error("Monoclinic axis choice ($letter) is incompatible with \"$symbol\"")
+            error("Monoclinic axis choice ($(only(letters))) is incompatible with \"$symbol\"")
         end
     end
 

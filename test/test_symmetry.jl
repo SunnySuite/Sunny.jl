@@ -139,6 +139,12 @@ end
     @test_logs Crystal(latvecs, positions, "A 1 1 2")
     @test_logs Crystal(lattice_vectors(6, 7, 8, 90, 40, 90), positions, 5)
 
+    # An orthogonal cell admits every monoclinic axis
+    latvecs = lattice_vectors(6, 7, 8, 90, 90, 90)
+    @test Crystal(latvecs, positions, 13).sg.label == "'P 2/c = P 1 2/c 1' (13)"
+    @test Crystal(latvecs, positions, "P 2/c 1 1").sg.label == "'P 2/c = P 2/c 1 1' (13)"
+    @test_throws "Symbol \"P2/c\" is ambiguous" Crystal(latvecs, positions, "P2/c")
+
     ### Arbitrary trigonal
 
     latvecs = lattice_vectors(5, 5, 6, 90, 90, 120)
