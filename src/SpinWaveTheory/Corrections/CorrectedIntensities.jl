@@ -336,10 +336,14 @@ function corrected_channels(swt::SpinWaveTheory, qpts, scheme; energies, η,
         if verbose
             # The resummed on-shell linewidth: for `:two_magnon_ladder`, through
             # the interacting bath K, since the bare one-loop decay above is not
-            # what broadens its bound-state branches.
+            # what broadens its bound-state branches. Rather than solve the
+            # ladder again at ε + iη, K is read off at the nearest of the
+            # `energies`, which must then bracket ε.
             if scheme == :two_magnon_ladder
-                K2 = dyson_model(se, :two_magnon_ladder, ε[1:L] .+ im*η).K
-                view(linewidths, :, iq) .= [-imag(K2[n, n, n]) for n in 1:L]
+                for n in 1:L
+                    energies[begin] ≤ ε[n] ≤ energies[end] || continue
+                    linewidths[n, iq] = -imag(K[n, n, argmin(abs.(energies .- ε[n]))])
+                end
             else
                 Kdec = cauchy_transform((se.decay,), ε[1:L] .+ im*η)
                 view(linewidths, :, iq) .= [-imag(Kdec[n, n, n]) for n in 1:L]

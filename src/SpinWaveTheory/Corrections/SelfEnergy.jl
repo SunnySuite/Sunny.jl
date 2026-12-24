@@ -305,7 +305,7 @@ function SelfEnergy(ol::OneLoop, q; channels=nothing, ladder=false)
 
     u = zeros(ComplexF64, 2L, num_observables(swt.measure))
     observable_vectors!(u, swt, q_global)
-    accum_observable_corrections!(u, swt, q_global, ol.st.δc)
+    accum_observable_vectors!(u, sys, swt.measure, reshape(ol.st.δc, size(ol.st.δc)..., 1), q_global)
     w = T' * u * B
 
     words2 = observable_pair_monomials(swt, q_global, B; ol.words2)

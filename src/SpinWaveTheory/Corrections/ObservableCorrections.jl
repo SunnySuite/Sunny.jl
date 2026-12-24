@@ -122,14 +122,3 @@ function pair_amplitude(words, T1, T2, a, b)
         c * (T1[as[2], a]*T2[as[1], b] + T1[as[1], a]*T2[as[2], b])
     end / √2
 end
-
-"""
-    accum_observable_corrections!(u, swt::SpinWaveTheory, q_global, δc)
-
-Adds the coefficients `δc` of `StaticExpansion` to the linearized
-observables `u` of `observable_vectors!`, which stores the coefficient of
-the boson operator labeled `a` in `u[ā, μ]`, where `ā = mod1(a+L, 2L)`.
-"""
-function accum_observable_corrections!(u, swt::SpinWaveTheory, q_global, δc)
-    return accum_observable_vectors!(u, swt.sys, swt.measure, reshape(δc, size(δc)..., 1), q_global)
-end

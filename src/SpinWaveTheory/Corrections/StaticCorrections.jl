@@ -20,7 +20,8 @@
 #           leg displaced
 #   E4      ⟨H₄⟩ per site
 #   δc      the corrections to the amplitude of each observable to create one
-#           magnon, labeled as in `accum_observable_corrections!`
+#           magnon, as the coefficients of its one-boson words, which
+#           `accum_observable_vectors!` takes with a trailing axis of one part
 #   δpair   the corrections to its pair words; see
 #           `observable_pair_corrections`
 #

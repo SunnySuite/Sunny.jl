@@ -170,7 +170,7 @@
             Sunny.excitations!(T, H, swt, q)
             Sunny.observable_vectors!(u, swt, q_global)
             fill!(δu, 0)
-            isnothing(δc) || Sunny.accum_observable_corrections!(δu, swt, q_global, δc)
+            isnothing(δc) || Sunny.accum_observable_vectors!(δu, sys, swt.measure, reshape(δc, size(δc)..., 1), q_global)
             w = T' * (u + δu)
             δw = T' * δu
             corr = map(swt.measure.corr_pairs) do (μ, ν)
