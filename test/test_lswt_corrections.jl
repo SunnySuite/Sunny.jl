@@ -9,10 +9,11 @@
 # The default tier pins end-to-end output and checks the invariants that need no
 # reference implementation.
 
-# Models and truncated Fock spaces shared by both tiers. A `@testmodule` is
-# evaluated once per `run_tests` call, rather than once per test item.
+# Models shared by both tiers; the exact-diagonalization machinery is in
+# `DerivationModels`, in the derivation tier. A `@testmodule` is evaluated once
+# per `run_tests` call, rather than once per test item.
 @testmodule CorrectionModels begin
-    using Sunny, LinearAlgebra, SparseArrays
+    using Sunny, LinearAlgebra
 
     # ---- One generic three-site cluster ----
 
@@ -94,265 +95,6 @@
         return sys
     end
 
-    # Operators of the M-box symmetric representation of SU(N), on the basis
-    # labeled by the occupations of the Nf = N-1 flavors that have left the
-    # condensate, which holds the remaining M - Σn boxes. Returns that basis,
-    # the generators E_{mn} = b†_m b_n, and the bosons themselves labeled as
-    # `hamiltonian_monomials` labels them, flavor fastest with a ≤ L
-    # annihilating. The generators are exact; a boson operator that would leave
-    # the space is truncated, so residuals may only be read off blocks of low
-    # occupation.
-    function box_ops(Nf, M, Na)
-        sb = [ns for ns in Iterators.product(ntuple(_ -> 0:M, Nf)...) if sum(ns) <= M]
-        pos = Dict(ns => k for (k, ns) in enumerate(sb))
-        occ(ns, m) = m <= Nf ? ns[m] : M - sum(ns)     # flavor N is the condensate
-        ds = length(sb)
-        op(O, i) = reduce(kron, (k == i ? sparse(O) : sparse(1.0I, ds, ds) for k in 1:Na))
-
-        function E(m, n, i)
-            A = spzeros(ComplexF64, ds, ds)
-            for (k, ns) in enumerate(sb)
-                if m == n
-                    A[k, k] = occ(ns, m)
-                    continue
-                end
-                iszero(occ(ns, n)) && continue
-                ns′ = ntuple(f -> ns[f] + (f == m) - (f == n), Nf)
-                all(>=(0), ns′) && sum(ns′) <= M || continue
-                A[pos[ns′], k] = sqrt(occ(ns, n) * occ(ns′, m))
-            end
-            return op(A, i)
-        end
-
-        function bop(a)
-            L = Nf * Na
-            (i, m) = (div(mod1(a, L) - 1, Nf) + 1, mod1(mod1(a, L), Nf))
-            A = spzeros(ComplexF64, ds, ds)
-            for (k, ns) in enumerate(sb)
-                iszero(ns[m]) && continue
-                A[pos[ntuple(f -> ns[f] - (f == m), Nf)], k] = sqrt(ns[m])
-            end
-            return op(a <= L ? A : sparse(A'), i)
-        end
-
-        # Total boson number of each index of the Kronecker product
-        nbs = [sum(j -> sum(sb[div(k-1, ds^(Na-j)) % ds + 1]), 1:Na) for k in 1:ds^Na]
-        return (; dim=ds^Na, E, bop, nbs)
-    end
-
-    # ---- Exact diagonalization in a truncated boson Fock space ----
-
-    # Boson operators on a truncated Fock space of `n` sites, labeled by the
-    # Nambu index of a `BosonMonomial`: `a ≤ n` annihilates on site `a`, `a > n`
-    # creates. Sparse, because the cluster above acts on 7³ states.
-    function fock_ops(dims)
-        n = length(dims)
-        op(O, i) = reduce(kron, (k == i ? O : sparse(1.0I, dims[k], dims[k]) for k in 1:n))
-        b(i) = spdiagm(1 => [√float(k) for k in 1:dims[i]-1])
-        return a -> ComplexF64.(a <= n ? op(b(a), a) : op(b(a-n)', a-n))
-    end
-
-    # Normal-ordered quadratic Hamiltonian, read off from Sunny's own
-    # Hamiltonian matrix at 𝐪 = 0, together with that matrix. Any `terms2` are
-    # added to it, which is how the anisotropy correction to H₂ enters.
-    function fock_quadratic(swt, bop, dim; terms2=nothing)
-        L = Sunny.nbands(swt)
-        H = zeros(ComplexF64, 2L, 2L)
-        Sunny.hamiltonian_matrix!(H, swt, zero(Sunny.Vec3))
-        isnothing(terms2) || Sunny.accum_quadratic!(H, terms2, zero(Sunny.Vec3))
-        H2 = spzeros(ComplexF64, dim, dim)
-        for i in 1:L, j in 1:L
-            H2 .+= ((H[i, j] + H[L+j, L+i])/2) * bop(L+i)*bop(j) +
-                   (H[i, L+j]/2) * bop(L+i)*bop(L+j) + (H[L+i, j]/2) * bop(i)*bop(j)
-        end
-        return (H, H2)
-    end
-
-    expand(bop, terms, dim) = sum(t -> t.c * prod(bop, t.as), terms; init=spzeros(ComplexF64, dim, dim))
-
-    # Bogoliubov transformations at each of the given wavevectors, each
-    # diagonalized independently, and the vertex they contract to.
-    function bogoliubov_matrices(swt, qs)
-        L = Sunny.nbands(swt)
-        H = zeros(ComplexF64, 2L, 2L)
-        return map(qs) do q
-            T = zeros(ComplexF64, 2L, 2L)
-            Sunny.hamiltonian_matrix!(H, swt, q)
-            Sunny.bogoliubov!(T, H)
-            return T
-        end
-    end
-    vertex(swt, terms, qs) = Sunny.vertex!(zeros(ComplexF64, ntuple(_ -> 2Sunny.nbands(swt), length(qs))),
-                                           terms, qs, bogoliubov_matrices(swt, qs))
-
-    # Compares the whole Holstein-Primakoff expansion, order by order in the
-    # boson number, against exact diagonalization in the *spin* Hilbert space,
-    # so that the truncation of the series is itself what is under test.
-    function cluster_errors(ss; mode=:dipole, aniso=false, biquad=false)
-        sys = cluster(ss; mode, aniso, biquad)
-        # Regularization would otherwise leak into the quadratic coefficients
-        swt = SpinWaveTheory(sys; measure=nothing, regularization=0)
-        Ns = ntuple(i -> Int(2ss[i]+1), 3)
-        dim = prod(Ns)
-        bop = fock_ops(Ns)
-        op(O, i) = reduce(kron, (k == i ? sparse(O) : sparse(1.0I, Ns[k], Ns[k]) for k in 1:3))
-        S(a, i) = op(spin_matrices(ss[i])[a], i)
-
-        # Exact cluster Hamiltonian, in the local frames that the boson
-        # expansion uses and with the same Zeeman convention (+𝐁⋅𝐒). The
-        # anisotropy is rotated by hand, so this is independent of the
-        # implementation, which instead rotates the Stevens coefficients.
-        Rs = swt.vacuum.frames
-        Hex = spzeros(ComplexF64, dim, dim)
-        for i in 1:3
-            Bi = Rs[i]' * (sys.gs[1, 1, 1, i]' * sys.extfield[1, 1, 1, i])
-            Hex .+= sum(a -> Bi[a] * S(a, i), 1:3)
-            aniso || continue
-            A = Hermitian(Matrix(cluster_aniso(stevens_matrices(ss[i]), ss[i], i)))
-            Hex .+= op(Matrix(Sunny.rotate_operator(A, Rs[i])), i)
-        end
-        # Each bond appears twice, once culled. A scalar biquadratic exchange is
-        # stored as the coefficient of Σ_q c_q 𝒪_2^q ⊗ 𝒪_2^q, with c_q the
-        # `scalar_biquad_metric`, and in mode :dipole that coefficient carries
-        # the renormalization λ₂ of each site, which is divided out here to
-        # recover the operator. Mode :dipole has also absorbed the term
-        # -(1/2)𝐒ᵢ⋅𝐒ⱼ of (𝐒ᵢ⋅𝐒ⱼ)² into the bilinear exchange stored, and its
-        # constant into the scalar.
-        for int in sys.interactions_union, c in int.pair
-            c.isculled && continue
-            @assert iszero(c.bond.n)
-            (i, j) = (c.bond.i, c.bond.j)
-            J = Rs[i]' * c.bilin * Rs[j]
-            Hex .+= sum(J[a, b] * S(a, i) * S(b, j) for a in 1:3, b in 1:3) + c.scalar * I
-            iszero(c.biquad) && continue
-            λ(s) = mode == :dipole ? Sunny.rcs_factors(s)[2] : 1.0
-            Q(i) = [op(Matrix(Sunny.rotate_operator(Hermitian(Matrix(stevens_matrices(ss[i])[2, q])), Rs[i])), i) for q in 2:-1:-2]
-            (Qi, Qj) = (Q(i), Q(j))
-            K = c.biquad / (λ(ss[i]) * λ(ss[j]))
-            Hex .+= K * sum(Sunny.scalar_biquad_metric[q] * Qi[q] * Qj[q] for q in 1:5)
-        end
-
-        terms2 = Sunny.lswt_correction_monomials(swt, Val{2}())
-        δE = real(Sunny.wick_expectation(Sunny.lswt_correction_monomials(swt, Val{0}()), nothing, nothing))
-        H1 = expand(bop, Sunny.lswt_correction_monomials(swt, Val{1}()), dim)
-        H3 = expand(bop, Sunny.cubic_monomials(swt), dim)
-        H4 = expand(bop, Sunny.quartic_monomials(swt), dim)
-        # Quadratic Hamiltonian of LSWT, plus its own correction at order 1/s
-        (_, H2) = fock_quadratic(swt, bop, dim; terms2)
-
-        # Flattened Kronecker index of a boson occupation triple, the states of
-        # a given total boson number, and the boson numbers of an index
-        idx(ms) = 1 + sum(k -> ms[k] * prod(Ns[k+1:3]), 1:3)
-        states(n) = [idx(ms) for ms in Iterators.product(0:n, 0:n, 0:n) if sum(ms) == n]
-        ms(a) = ntuple(k -> mod(div(a-1, prod(Ns[k+1:3])), Ns[k]), 3)
-        (vac, n1, n2) = (idx((0, 0, 0)), states(1), states(2))
-        E0 = real(Hex[vac, vac])
-        R = Hex - E0*I - H1 - H2 - H3 - H4
-
-        # With no anisotropy the first four blocks below are *exact*, not merely
-        # asymptotic in `s`: a matrix element between one and two bosons is
-        # purely cubic, since H₄ conserves boson number modulo two, and every
-        # term of H₅ is a transverse operator times the classical Sᶻ of its
-        # partner, hence proportional to the transverse field that vanishes at a
-        # classical minimum.
-        return (; classical = abs(E0 - (energy(sys) + δE)) / norm(Hex),
-                  quadratic = norm(R[n1, n1]) / norm(Hex),
-                  anomalous = norm(R[n2, [vac]]) / norm(Hex),
-                  cubic = norm(R[n2, n1]) / norm(Hex),
-                  # Unlike the blocks above this one does receive an H₆
-                  # contribution, so it is asymptotic even with no anisotropy
-                  quartic = norm(R[n2, n2]) / norm(H4[n2, n2]),
-                  # Largest residual over every element four bosons can reach,
-                  # which is the only available measure once anisotropy makes
-                  # each word truncated rather than exact. A structural zero can
-                  # never be the maximum, so only the stored entries are
-                  # scanned; sweeping all dim² pairs instead costs more than
-                  # every Sunny call here combined.
-                  reachable = maximum((abs(v) for (a, b, v) in zip(findnz(R)...)
-                                       if all(ms(a) .+ ms(b) .<= 4)); init=0.0) / norm(Hex),
-                  coherent = max(abs(δE), norm(H1)) / norm(Hex),
-                  hermiticity = (norm(H3 - H3') + norm(H4 - H4')) / (norm(H3) + norm(H4)))
-    end
-
-    # The same idea in mode :SUN, whose expansion parameter is the number of
-    # boxes M of the symmetric SU(N) representation. Sunny uses M = 1, where a
-    # site cannot hold two bosons and the asymptotic blocks are unreachable, so
-    # `hamiltonian_monomials` takes M as a test-only argument and this promotes
-    # the very same local operators to the M-box representation exactly, via its
-    # generators.
-    function box_errors(M)
-        # The couplings to expand are the unscaled ones, `local_monomials`
-        # supplying the powers of M itself; all the scaling is for is the
-        # reference state, so carry only the coherents over from the M-box
-        # minimization.
-        sysM = sun_cluster(; pairscale=M)
-        sys0 = sun_cluster()
-        sys0.coherents .= sysM.coherents
-        swt = SpinWaveTheory(sys0; measure=nothing, regularization=0)
-        # The couplings that `local_interactions` rotates into local frames and
-        # absorbs the Zeeman term into are what `hamiltonian_monomials` reads.
-        sys = swt.sys
-        Nf = Sunny.nflavors(swt)
-        N = Nf + 1
-        (; dim, E, bop, nbs) = box_ops(Nf, M, Sunny.nsites(sys))
-        prom(A, i) = sum(A[m, n] * E(m, n, i) for m in 1:N, n in 1:N if !iszero(A[m, n]))
-
-        Hex = spzeros(ComplexF64, dim, dim)
-        for i in 1:Sunny.nsites(sys)
-            int = Sunny.local_interactions(sys, swt.vacuum.frames, i)
-            iszero(int.onsite) || (Hex .+= prom(Matrix(int.onsite), i))
-            for c in int.pair
-                c.isculled && continue
-                @assert iszero(c.bond.n)
-                Hex += c.scalar * prom(I(N), c.bond.i) * prom(I(N), c.bond.j)
-                for (A, B) in c.general.data
-                    Hex .+= prom(Matrix(A), c.bond.i) * prom(Matrix(B), c.bond.j)
-                end
-            end
-        end
-
-        Hs = [expand(bop, Sunny.hamiltonian_monomials(sys, swt.vacuum.frames, Val{K}(); M), dim) for K in 1:4]
-        E0 = real(sum(t -> t.c, Sunny.hamiltonian_monomials(sys, swt.vacuum.frames, Val{0}(); M); init=0.0+0im))
-        R = Hex - E0*I - sum(Hs)
-        blk(n) = findall(==(n), nbs)
-        scale = norm(Hex)
-
-        # The classical, linear, quadratic, anomalous and cubic blocks are all
-        # *exact* at the M-box stationary state, not merely asymptotic: the
-        # first omitted word is the five-boson -(1/8)A[m,N] b†_m n̂², whose
-        # coefficient summed over interactions is the gradient of that energy.
-        # The quartic block, which the six-boson word does reach, is what must
-        # fall off like 1/M.
-        return (; classical = abs(E0 - real(Hex[blk(0)[1], blk(0)[1]])) / scale,
-                  linear = norm(R[blk(1), blk(0)]) / scale,
-                  quadratic = norm(R[blk(1), blk(1)]) / scale,
-                  anomalous = norm(R[blk(2), blk(0)]) / scale,
-                  cubic = norm(R[blk(2), blk(1)]) / scale,
-                  quartic = norm(R[blk(2), blk(2)]) / norm(Hs[4][blk(2), blk(2)]),
-                  hermiticity = (norm(Hs[3] - Hs[3]') + norm(Hs[4] - Hs[4]')) /
-                                (norm(Hs[3]) + norm(Hs[4])))
-    end
-
-    # Exact retarded Green function of the cluster, in the quasi-particle
-    # operators y = T⁻¹x = τ₃T†τ₃x, from which the self-energy follows as Σ̂ = ω
-    # - diag(ε) - (Gτ₃)⁻¹, returned for each of the `ωs`. A complex frequency
-    # keeps every denominator away from a pole, so the comparison is independent
-    # of broadening.
-    function cluster_self_energy(H2, Hpert, bop, T0, ε, λ, ωs)
-        L = size(T0, 1) ÷ 2
-        τ₃ = Diagonal([ones(L); -ones(L)])
-        Y = [sum(a -> (τ₃ * T0' * τ₃)[m, a] * bop(a), 1:2L) for m in 1:2L]
-        (Es, ψs) = eigen(Hermitian(Matrix(H2 + λ*Hpert)))
-        ΔE = Es .- Es[1]
-        us = [ψs' * (Y[m]' * ψs[:, 1]) for m in 1:2L]   # ⟨0|y_m|j⟩
-        vs = [ψs' * (Y[m] * ψs[:, 1]) for m in 1:2L]    # ⟨0|y_m†|j⟩
-        return map(ωs) do ω
-            G = [sum(@. us[m]*conj(us[m′])/(ω - ΔE) - conj(vs[m])*vs[m′]/(ω + ΔE))
-                 for m in 1:2L, m′ in 1:2L]
-            return (ω*I - Diagonal(ε) - inv(G * τ₃)) / λ^2
-        end
-    end
-
     # ---- Square lattice ----
 
     const square_cryst = Sunny.square_crystal(; c=3)
@@ -396,8 +138,8 @@
 
     # Easy-axis Néel order on the square lattice, whose gap makes every momentum
     # integral converge exponentially.
-    function square_afm(; field)
-        sys = System(square_cryst, [1 => Moment(s=1.0, g=1)], :dipole_uncorrected)
+    function square_afm(; field, mode=:dipole_uncorrected)
+        sys = System(square_cryst, [1 => Moment(s=1.0, g=1)], mode)
         set_exchange!(sys, 1.0, Bond(1, 1, [1, 0, 0]))
         set_onsite_coupling!(sys, S -> -0.5*S[3]^2, 1)
         set_field!(sys, field)
@@ -482,7 +224,7 @@ end
 
 @testitem "1/s corrections on a lattice" setup=[CorrectionModels] begin
     using LinearAlgebra
-    using .CorrectionModels: canted_square, square_cryst, sun_cluster, cluster_B, cluster
+    using .CorrectionModels: canted_square, square_cryst, square_afm, sun_cluster, cluster
 
     # Default accuracy for the momentum integrals, enough for the checks below
     # that compare against a reference value: the tightest of them, Oguchi's ζ,
@@ -490,6 +232,7 @@ end
     # asserted. Checks that instead compare two corrections computed from the
     # same quadrature, or extract a ratio from them, loosen it individually.
     tol = 1e-4
+    swt = SpinWaveTheory(canted_square(1/2, 0); measure=nothing)
 
     # ---- Oguchi's Z_c ----
 
@@ -497,14 +240,12 @@ end
     # the entire O(1/s) shift of the dispersion, and it is a uniform rescaling
     # by Oguchi's Z_c = 1 + ζ/2s [Prog. Theor. Phys. 13, 148 (1960)]. The
     # uniformity in 𝐪 tests the four-boson coefficients, and ζ their overall
-    # normalization.
-    let s = 1/2
-        swt = SpinWaveTheory(canted_square(s, 0); measure=nothing)
-        qs = [[0.1, 0, 0], [0.3, 0.17, 0], [0.5, 0, 0], [0.13, -0.4, 0.22]]
+    # normalization. Here 2s = 1.
+    let qs = [[0.1, 0, 0], [0.3, 0.17, 0], [0.5, 0, 0], [0.13, -0.4, 0.22]]
         st = Sunny.StaticExpansion(swt; tol)
         Zc = dispersion(Sunny.swt_with_vacuum(swt; correction=st.terms2), qs) ./ dispersion(swt, qs)
         @test maximum(abs, Zc .- Zc[1]) < 1e-6
-        @test 2s * (Zc[1] - 1) ≈ 0.1579474 atol=1e-6
+        @test Zc[1] - 1 ≈ 0.1579474 atol=1e-6
         @test st.E4 ≈ -0.01247369 atol=1e-7
     end
 
@@ -519,7 +260,6 @@ end
     # cubic vertex, the self-energy and the tadpole all vanish identically, the
     # last because the cubic monomials are proportional to a transverse
     # effective field that vanishes at a classical minimum.
-    swt = SpinWaveTheory(canted_square(1/2, 0); measure=nothing)
     @test boson_density(swt; tol=1e-4)[1] ≈ 0.19656 atol=1e-5
     @test norm(corrected_magnetic_moments(swt; tol=1e-6)[1]) ≈ 0.303430 atol=1e-6
     # Para-unitarity of the Bogoliubov transform: ⟨bᵢb†ᵢ⟩ - ⟨b†ᵢbᵢ⟩ = 1
@@ -572,14 +312,9 @@ end
         @test_throws "Grid mismatch" Sunny.OneLoop(sc; η=0.1)
         @test_throws "Grid mismatch" variational_energy_per_site(sc)
         # Relaxing the structure lowers the energy below that of the vacuum
-        # solved at the classical structure. At s = 1/2 the expansion in mode
-        # :SUN is that of the dipoles, so relaxing its coherent states reaches
-        # the same state. At s = 1 it lowers the energy also.
+        # solved at the classical structure, in mode :SUN also
         fixed(sw) = Sunny.self_consistent_vacuum(sw, sw.vacuum, grid; relax=false, scf_tol=1e-8, maxiters=200, memory=5)
         @test E(1) < variational_energy_per_site(fixed(swt); grid)
-        let stS = to_self_consistent_vacuum(SpinWaveTheory(canted_square(1/2, 1.0; mode=:SUN); measure=nothing); grid)
-            @test variational_energy_per_site(stS; grid) ≈ E(1) atol=1e-12
-        end
         let sw1 = SpinWaveTheory(canted_square(1, 1.0; mode=:SUN); measure=nothing)
             E1(sw) = variational_energy_per_site(sw; grid)
             @test E1(to_self_consistent_vacuum(sw1; grid)) < E1(fixed(sw1))
@@ -694,8 +429,10 @@ end
     # At s = 1/2 an SU(N) system has N = 2 and one boson per site, and its
     # expansion in the box number coincides term by term with the dipole
     # expansion in 1/s. So every correction must agree to machine precision,
-    # which pins the :SUN vertices against the dipole ones that exact
-    # diagonalization has certified above.
+    # which pins the :SUN vertices against the dipole ones that the derivation
+    # tier certifies by exact diagonalization. That includes the self-consistent
+    # vacuum, whose relaxation of the coherent states in mode :SUN must reach
+    # the relaxed dipoles.
     #
     # Only gauge-invariant output may be compared. `bogoliubov!` fixes the phase
     # of each band independently, and the dipole `local_frames` puts a
@@ -717,6 +454,7 @@ end
             swt = SpinWaveTheory(sys; measure=ssf_trace(sys; apply_g=false))
             st = Sunny.StaticExpansion(swt; tol)
             poles = dressed_poles_on_shell(swt, qs; η=0.05, grid=(8, 8, 1))
+            sc = to_self_consistent_vacuum(swt; grid=(4, 4, 1))
             return (; ε = dispersion(swt, qs),
                       E = corrected_energy_per_site(swt; tol),
                       n = boson_density(swt; tol),
@@ -724,6 +462,7 @@ end
                       εc = dispersion(Sunny.swt_with_vacuum(swt; correction=st.terms2), qs),
                       λ = poles.disp,
                       Γ = poles.widths,
+                      Esc = variational_energy_per_site(sc; grid=(4, 4, 1)),
                       I = corrected_intensities(swt, qs, :one_loop; energies=range(0, 3, 61), η=0.1,
                                                       grid=(26, 26, 1)).data)
         end
@@ -744,17 +483,8 @@ end
     # counterpart for. Here that leaves the vertex at 5% of H₂ and gives the upper
     # (single-ion) band a substantial width, while the dipole mode has neither.
     let
-        function neel(mode)
-            sys = System(square_cryst, [1 => Moment(s=1.0, g=1)], mode)
-            set_exchange!(sys, 1.0, Bond(1, 1, [1, 0, 0]))
-            set_onsite_coupling!(sys, S -> -0.5*S[3]^2, 1)
-            sys = reshape_supercell(sys, [1 1 0; 1 -1 0; 0 0 1])
-            set_dipole!(sys, [0, 0, +1], (1, 1, 1, 1))
-            set_dipole!(sys, [0, 0, -1], (1, 1, 1, 2))
-            return sys
-        end
-        swt = SpinWaveTheory(neel(:dipole_uncorrected); measure=nothing)
-        swt′ = SpinWaveTheory(neel(:SUN); measure=nothing)
+        swt = SpinWaveTheory(square_afm(; field=[0, 0, 0]); measure=nothing)
+        swt′ = SpinWaveTheory(square_afm(; field=[0, 0, 0], mode=:SUN); measure=nothing)
         @test Sunny.cubic_vertex_vanishes(swt, Sunny.cubic_monomials(swt))
         @test !Sunny.cubic_vertex_vanishes(swt′, Sunny.cubic_monomials(swt′))
 
@@ -826,7 +556,7 @@ end
     # injecting a partial set of O(1/s²) terms, would gap the mode at O(1/s).
     for mode in (:dipole, :dipole_uncorrected)
         s = 2.0
-        sys = System(Sunny.square_crystal(; c=3), [1 => Moment(; s, g=1)], mode)
+        sys = System(square_cryst, [1 => Moment(; s, g=1)], mode)
         set_exchange!(sys, -1.0, Bond(1, 1, [1, 0, 0]))
         O = stevens_matrices(mode == :dipole ? s : Inf)
         set_onsite_coupling!(sys, (0.5*O[2, 0] - 0.2*O[4, 0]/s^2) / (3s^2), 1)
@@ -1132,22 +862,7 @@ end
     # states are deterministic, either from an explicit `polarize_spins!` start
     # or hard coded, so a rebuild reproduces both sums bit-for-bit.
     #
-    # Re-pinned when the mean fields moved onto the loop grid. The cluster is
-    # 𝐪-independent, so one point already integrated them exactly and only
-    # `:one_loop_on_shell` moved there, by its change of definition. On the
-    # square lattice every scheme moved by about 1%, the error of the mean
-    # fields on an 8×8 grid; that is the price of summing them where the
-    # self-energy is summed, and it is small against η. `:one_loop_on_shell` on
-    # the cluster was re-pinned again, by 3e-6, when its static part moved to ω
-    # = 0. It was re-pinned once more when it became strict 1/s, Eq. (35) of
-    # Zhitomirsky and Chernyshev, with no band mixing and widths at the harmonic
-    # energy. On the anisotropic square the two bands, 1.0 apart, then shift to
-    # within 0.02 of each other, and their peaks merge. `:one_loop_projected`
-    # was re-pinned at the same time, when it became band by band, as in the
-    # scalar Dyson equation of Mourigal et al., and its peaks merge likewise.
-    # `:one_loop_on_shell` on the cluster moved by 7e-5 when bands softer than
-    # about 2η were regulated in `on_shell_poles`. Each `scheme` is pinned, as
-    # (sum, maximum) of the intensities.
+    # Each `scheme` is pinned as (sum, maximum) of the intensities.
     function pinned(swt, qs, energies, η, grid, scheme)
         res = corrected_intensities(swt, qs, scheme; energies, η, grid)
         return [sum(res.data), maximum(res.data)]
@@ -1156,20 +871,17 @@ end
     let sys = cluster((1.0, 3/2, 1.0); aniso=true, biquad=true)
         # Zero bond offsets make every vertex 𝐪-independent, so a single loop
         # wavevector integrates the self-energy exactly. The quadrupole is
-        # mostly a pair creator, so its words of every rank enter; the schemes
-        # differ only downstream of those words, so one suffices.
+        # mostly a pair creator, so its words of every rank enter. The schemes
+        # differ only downstream of the self-energy and the words, which
+        # `anisotropic_square` pins for each, so one suffices here.
         quadrupole = Sunny.ssf_multipoles(sys; max_k=2) do q, C
             real(C[2, 1, 2, 1])
         end
-        refs = [ssf_trace(sys; apply_g=false) => (; one_loop = [134.67891417203998, 8.349860176352514],
-                                                    one_loop_projected = [133.9370034919186, 8.266160532669968],
-                                                    one_loop_on_shell = [134.03531095075328, 8.251549712910862]),
-                quadrupole => (; one_loop = [16.22226535928757, 0.35843088787581123])]
-        for (measure, refs) in refs
+        refs = [ssf_trace(sys; apply_g=false) => [134.67891417203998, 8.349860176352514],
+                quadrupole => [16.22226535928757, 0.35843088787581123]]
+        for (measure, ref) in refs
             swt = SpinWaveTheory(sys; measure)
-            for (scheme, ref) in pairs(refs)
-                @test pinned(swt, [[0.21, -0.33, 0.12], [0.5, 0, 0]], range(0.1, 6.0, 120), 0.1, (1, 1, 1), scheme) ≈ ref rtol=1e-6
-            end
+            @test pinned(swt, [[0.21, -0.33, 0.12], [0.5, 0, 0]], range(0.1, 6.0, 120), 0.1, (1, 1, 1), :one_loop) ≈ ref rtol=1e-6
         end
     end
 
