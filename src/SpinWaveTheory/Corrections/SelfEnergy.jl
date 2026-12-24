@@ -212,7 +212,7 @@ struct OneLoop
     swt       :: SpinWaveTheory
     η         :: Float64
     # Nothing when there is no loop, i.e. no cubic vertex and nothing else to
-    # bin, as for `dressed_poles_on_shell` with η=nothing
+    # bin, as for `dressed_poles_on_shell` with η=0
     grid      :: Union{Nothing, NTuple{3, Int}}
     # Δ/η = 0.1 gives a binning error of order 0.01, below the grid error of a
     # 2D magnet with a Goldstone mode. Given evenly spaced `energies`, the width
@@ -441,7 +441,7 @@ end
 static_shift(Kη, K0) = hermitianpart(K0 - Kη)
 
 """
-    dressed_poles_on_shell(swt::SpinWaveTheory, qpts; η, grid=nothing, tol=0.01,
+    dressed_poles_on_shell(swt::SpinWaveTheory, qpts; η=0, grid=nothing, tol=0.01,
                            threaded=false, verbose=false)
 
 Magnon energies and half-widths at strict one-loop order. These are the poles of
@@ -457,24 +457,24 @@ requires. Near an accidental crossing of bands that couple, the result is
 unreliable. For an improved result, consider `dispersion` of
 [`to_one_step_vacuum`](@ref), which rediagonalizes the corrected Hamiltonian.
 
-The broadening `η` regulates the integral over the two-magnon continuum, which
-is summed on a uniform `grid`, by default [`auto_loop_grid`](@ref)`(swt, η)`. A
-band softer than about `2η` is not resolved, and its correction is switched off
-smoothly.
+The default `η=0` is valid only without cubic vertices, e.g. for collinear order
+in `:dipole` mode. Then the self-energy is static, the widths vanish, and no
+regularization is applied. Otherwise, a positive broadening `η` is required. It
+regulates the integral over the two-magnon continuum, which is summed on a
+uniform `grid`, by default [`auto_loop_grid`](@ref)`(swt, η)`. A band softer
+than about `2η` is not resolved, and its correction is switched off smoothly.
 
-The choice `η=nothing` is valid only without cubic vertices, e.g. for collinear
-order in `:dipole` mode. Then the self-energy is static, the widths vanish, and
-no regularization is applied. Integration over the Brillouin zone is by adaptive
-cubature to the relative tolerance `tol`, or on a uniform `grid` if specified.
-In a fit, a fixed `grid` keeps the result smooth in the model parameters,
-whereas adaptive cubature can jump at the scale of `tol` as its subdivision of
-the zone changes.
+With `η=0` and no explicit `grid`, integration over the Brillouin zone is by
+adaptive cubature to the relative tolerance `tol`. In a fit, a fixed `grid`
+keeps the result smooth in the model parameters, whereas adaptive cubature can
+jump at the scale of `tol` as its subdivision of the zone changes.
 """
-function dressed_poles_on_shell(swt::SpinWaveTheory, qpts; η, grid=nothing, tol=0.01,
+function dressed_poles_on_shell(swt::SpinWaveTheory, qpts; η=0, grid=nothing, tol=0.01,
                                 threaded=false, verbose=false)
-    if isnothing(η)
+    η < 0 && error("Broadening η must be non-negative")
+    if iszero(η)
         st = StaticExpansion(swt; tol, grid)
-        isempty(st.terms3) || error("Cubic vertices are present; a regulator η is required")
+        isempty(st.terms3) || error("Cubic vertices are present; a positive regulator η is required")
         # With no cubic vertex and no observables there is no loop, and so no
         # regulator or loop grid
         ol = OneLoop(swt, 0.0, nothing, 0.0, st)
@@ -483,10 +483,10 @@ function dressed_poles_on_shell(swt::SpinWaveTheory, qpts; η, grid=nothing, tol
     end
     if verbose
         println("dressed_poles_on_shell")
-        if isnothing(η)
+        if iszero(η)
             println("  quadrature      ", isnothing(grid) ? "adaptive, tol = $tol" : "$(join(grid, "×")) grid")
         else
-            isempty(ol.st.terms3) && printstyled("  Cubic vertices vanish; consider η=nothing\n"; color=Base.warn_color())
+            isempty(ol.st.terms3) && printstyled("  Cubic vertices vanish, consider η=0\n"; color=Base.warn_color())
             println("  loop grid       $(join(ol.grid, "×")) = $(prod(ol.grid)) points")
         end
     end

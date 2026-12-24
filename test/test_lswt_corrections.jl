@@ -1072,17 +1072,17 @@ end
         @test vertex_scale(canted) > 1e-2
 
         # Without cubic vertices the on-shell poles are static shifts, with zero
-        # width, and reduce to those with η=nothing on the same grid, which a
-        # canted structure refuses. They are continuous as a field turns on the
-        # cubic vertices, differing at O(h²), and the decay widths of the canted
+        # width, and reduce to those with η=0 on the same grid, which a canted
+        # structure refuses. They are continuous as a field turns on the cubic
+        # vertices, differing at O(h²), and the decay widths of the canted
         # structure are positive.
         q = [[0.3, 0.2, 0]]
         p0 = dressed_poles_on_shell(swt, q; η=0.01, grid=(8, 8, 1))
         weak = SpinWaveTheory(square_afm(; field=[1e-3, 0, 0]); measure=nothing)
         p = dressed_poles_on_shell(weak, q; η=0.01, grid=(8, 8, 1))
         @test iszero(p0.widths)
-        @test dressed_poles_on_shell(swt, q; η=nothing, grid=(8, 8, 1)).disp ≈ p0.disp rtol=1e-8
-        @test_throws "Cubic vertices" dressed_poles_on_shell(canted, q; η=nothing)
+        @test dressed_poles_on_shell(swt, q; grid=(8, 8, 1)).disp ≈ p0.disp rtol=1e-8
+        @test_throws "Cubic vertices" dressed_poles_on_shell(canted, q)
         @test p.disp ≈ p0.disp atol=1e-7
         @test all(>(0), dressed_poles_on_shell(canted, q; η=0.01, grid=(8, 8, 1)).widths)
 
