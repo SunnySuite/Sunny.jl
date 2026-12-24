@@ -1,7 +1,7 @@
 # # 13. Perturbative corrections to spin wave theory
 #
-# This tutorial uses `Sunny.corrected_intensities` (experimental) to calculate
-# the dynamical structure factor with one-loop corrections.
+# This tutorial uses `corrected_intensities` to calculate the dynamical
+# structure factor with one-loop corrections.
 #
 # Ba₂FeSi₂O₇ is a quasi-two-dimensional antiferromagnet with strong easy-plane
 # anisotropy, close to a quantum phase transition. Its spin-1 degrees of freedom
@@ -53,7 +53,7 @@ swtB = SpinWaveTheory(sys; measure)
 # invariant to arbitrary spin rotations along the ``ẑ``-axis.
 #
 # For parameter set 𝒜, calculate [`intensities`](@ref) using SU(3) LSWT. For
-# parameter set ℬ, `Sunny.corrected_intensities` adds corrections at one-loop
+# parameter set ℬ, `corrected_intensities` adds corrections at one-loop
 # order. Positive ``η`` regularizes the momentum-space integral via intrinsic
 # Lorentzian broadening. A good choice of ``η`` must balance energy resolution
 # against a computational cost that scales like ``1 / η^D`` in ``D`` dimensions.
@@ -68,7 +68,7 @@ res1 = domain_average(cryst, path; rotations, weights) do path
     intensities(swtA, path; energies, η)
 end
 res2 = domain_average(cryst, path; rotations, weights) do path
-    Sunny.corrected_intensities(swtB, path, :one_loop; energies, η,
+    corrected_intensities(swtB, path, :one_loop; energies, η,
                                 threaded=true, verbose=true)
 end
 ;#hide

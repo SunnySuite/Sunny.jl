@@ -135,6 +135,10 @@ include("SpinWaveTheory/Corrections/Vacuum.jl")
 include("SpinWaveTheory/Corrections/StaticCorrections.jl")
 include("SpinWaveTheory/Corrections/SelfEnergy.jl")
 include("SpinWaveTheory/Corrections/CorrectedIntensities.jl")
+export corrected_intensities, corrected_energy_per_site,
+    corrected_magnetic_moments, boson_density, auto_loop_grid, dressed_poles_on_shell,
+    dressed_poles_static, to_one_step_vacuum, to_self_consistent_vacuum,
+    variational_energy_per_site
 
 include("SampledCorrelations/SampledCorrelations.jl")
 include("SampledCorrelations/CorrelationUtils.jl")

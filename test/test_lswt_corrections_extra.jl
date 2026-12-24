@@ -141,7 +141,7 @@
         @test isempty(Sunny.quartic_monomials(swt))
         # Exactly zero at any tolerance, there being no term left to integrate
         @test iszero(Sunny.hartree_fock_correction(swt; tol=0.1).δE)
-        @test iszero(Sunny.boson_density(swt; tol=0.1))
+        @test iszero(boson_density(swt; tol=0.1))
 
         # Mode :dipole keeps one band, and RCS makes it the exact gap to the
         # level one unit of magnetization down — *not* the smallest gap, which
@@ -335,7 +335,7 @@ end
         function corrected_weight(swt, ε)
             L = Sunny.nbands(swt)
             ol = Sunny.OneLoop(swt; η=1e-3, grid=(1, 1, 1))
-            ol = Sunny.OneLoop(ol.swt, ol.η, ol.loop_grid, ol.bin_width, scaled(ol.terms3, ε), ol.terms4,
+            ol = Sunny.OneLoop(ol.swt, ol.η, ol.grid, ol.bin_width, scaled(ol.terms3, ε), ol.terms4,
                                scaled(ol.terms2, ε^2), ε^2 * ol.δc, map(ts -> scaled(ts, ε^2), ol.δpair))
             se = Sunny.SelfEnergy(ol, [0, 0, 0])
             # The row of the bath for the pair amplitude, by ε
@@ -761,14 +761,14 @@ end
         sys = canted_square(s, B)
         swt = SpinWaveTheory(sys; measure=ssf_trace(sys; apply_g=false))
         tad = Sunny.tadpole_correction(swt; tol=1e-6)
-        corrected = Sunny.corrected_magnetic_moments(swt; tol=1e-6)
+        corrected = corrected_magnetic_moments(swt; tol=1e-6)
         δmz = sum(i -> (corrected[1, 1, 1, i] - magnetic_moments(sys)[1, 1, 1, i])[3], 1:2) / 2
         # Only the 1/s part of the energy, since `δmz` is likewise only the correction to
         # the magnetization; the classical -∂E/∂B would add the classical moment itself
         function zp(B′)
             sys′ = canted_square(s, B′)
             swt′ = SpinWaveTheory(sys′; measure=nothing)
-            return Sunny.corrected_energy_per_site(swt′; tol=1e-6) - energy_per_site(sys′)
+            return corrected_energy_per_site(swt′; tol=1e-6) - energy_per_site(sys′)
         end
         δzp = -(zp(B + 1e-4) - zp(B - 1e-4)) / 2e-4
 
@@ -869,8 +869,8 @@ end
     # quadrature, so its accuracy is irrelevant here and a coarse grid keeps the
     # iterations cheap.
     ress = map((swt, Sunny.swt_with_vacuum(swt; correction=terms2))) do start
-        sc = Sunny.to_self_consistent_vacuum(start; grid=(8, 8, 1))
-        return (Sunny.gaussian_energy_per_site(sc; sc.vacuum.grid), dispersion(sc, [[0.3, 0.1, 0]]))
+        sc = to_self_consistent_vacuum(start; grid=(8, 8, 1))
+        return (variational_energy_per_site(sc; sc.vacuum.grid), dispersion(sc, [[0.3, 0.1, 0]]))
     end
     @test ress[1][1] ≈ ress[2][1] atol=1e-8
     @test ress[1][2] ≈ ress[2][2] atol=1e-7
@@ -913,26 +913,26 @@ end
     # being oriented to contract as w' G w.
     #
     # The grid must be built at 𝐪, as every caller builds it: the multiplicity
-    # trick of `loop_wavevectors` visits one point of each pair {𝐩, 𝐪-𝐩} and
-    # doubles it, which is exact only on a grid closed under that involution.
-    # Omitting 𝐪 gives a grid closed under 𝐩 ↦ -𝐩 instead, and the doubling
-    # then lands on the wrong partner: the missing (b, a) contribution is what
-    # symmetrizes the band block, so the two sides came out transposed and
-    # disagreed by 7% at every bin width.
+    # trick of `LoopGrid` visits one point of each pair {𝐩, 𝐪-𝐩} and doubles it,
+    # which is exact only on a grid closed under that involution. Omitting 𝐪
+    # gives a grid closed under 𝐩 ↦ -𝐩 instead, and the doubling then lands on
+    # the wrong partner: the missing (b, a) contribution is what symmetrizes the
+    # band block, so the two sides came out transposed and disagreed by 7% at
+    # every bin width.
     terms3 = Sunny.cubic_monomials(swt)
     ωs = range(-2, 2, 6) .+ im*0.06
     k = Sunny.to_supercell_rlu(sys, q[1])
-    grid = Sunny.loop_wavevectors((12, 12, 1), k)
+    loopgrid = Sunny.LoopGrid((12, 12, 1), k)
     τ₃ = Diagonal([ones(L); -ones(L)])
     Σloop = let Σ = zeros(ComplexF64, 2L, 2L, length(ωs))
-        Sunny.foreach_cubic_line(swt, terms3, k, grid, 2L) do a, _b, w, u, x, _p, _T1, _T2
+        Sunny.foreach_cubic_line(swt, terms3, k, loopgrid, 2L) do a, _b, w, u, x, _p, _T1, _T2
             for m′ in 1:2L, m in 1:2L, iω in eachindex(ωs)
                 Σ[m, m′, iω] += (a > L ? -18w : 18w) * τ₃[m, m] * conj(u[m]) * u[m′] / (ωs[iω] - x)
             end
         end
-        Σ ./ grid.npts
+        Σ ./ loopgrid.npts
     end
-    Σbin = let (; decay, source) = Sunny.pair_measures(swt, terms3, k, grid; bin_width=0.06/16, words2=[])
+    Σbin = let (; decay, source) = Sunny.pair_measures(swt, terms3, k, loopgrid; bin_width=0.06/16, words2=[])
         K = Sunny.cauchy_transform((decay, source), ωs)
         stack(τ₃ * transpose(K[:, :, iω]) for iω in eachindex(ωs))
     end
@@ -956,8 +956,8 @@ end
             q_supercell = Sunny.to_supercell_rlu(sys, Sunny.Vec3(q))
             q_global = Sunny.orig_crystal(sys).recipvecs * Sunny.Vec3(q)
             words2 = Sunny.observable_pair_monomials(swt, q_global)
-            lg = Sunny.loop_wavevectors(grid, q_supercell)
-            Sunny.foreach_magnon_pair(swt, q_supercell, lg) do _p, w, T1, T2, ε1, ε2
+            loopgrid = Sunny.LoopGrid(grid, q_supercell)
+            Sunny.foreach_magnon_pair(swt, q_supercell, loopgrid) do _p, w, T1, T2, ε1, ε2
                 # Decay pairs at x > 0 and source pairs, of negative mass, at x < 0
                 for b in 1:2L, a in 1:2L
                     (a > L) == (b > L) || continue
@@ -968,7 +968,7 @@ end
                     end
                 end
             end
-            view(ref, :, iq) ./= Ncells * lg.npts
+            view(ref, :, iq) ./= Ncells * loopgrid.npts
         end
         return ref
     end

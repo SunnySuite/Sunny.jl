@@ -33,8 +33,7 @@ path = q_space_path(cryst, qpts, 200; labels)
 η = 0.03s
 energies = 0:(η/2):ωmax
 swt = SpinWaveTheory(sys; measure=ssf_trace(sys; apply_g=false))
-res = Sunny.corrected_intensities(swt, path, :one_loop_projected; energies, η,
-                                  threaded=true, verbose=true)
+res = corrected_intensities(swt, path, :one_loop_projected; energies, η, threaded=true, verbose=true)
 
 # Compare with Fig. 4 of Mourigal et al.
 

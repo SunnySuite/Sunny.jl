@@ -592,10 +592,10 @@ end
         # Likewise for the 1/s corrections, whose vertices must not divide by
         # the vanishing spin magnitude of the vacancy
         grid = (4, 1, 1)
-        @test Sunny.boson_density(SpinWaveTheory(sys; measure=nothing); grid)[1] ≈
-              Sunny.boson_density(SpinWaveTheory(sys_ref; measure=nothing); grid)[1]
-        @test Sunny.corrected_magnetic_moments(SpinWaveTheory(sys; measure=nothing); grid)[1] ≈
-              Sunny.corrected_magnetic_moments(SpinWaveTheory(sys_ref; measure=nothing); grid)[1]
+        @test boson_density(SpinWaveTheory(sys; measure=nothing); grid)[1] ≈
+              boson_density(SpinWaveTheory(sys_ref; measure=nothing); grid)[1]
+        @test corrected_magnetic_moments(SpinWaveTheory(sys; measure=nothing); grid)[1] ≈
+              corrected_magnetic_moments(SpinWaveTheory(sys_ref; measure=nothing); grid)[1]
         δc = Sunny.observable_corrections(SpinWaveTheory(sys; measure=ssf_trace(sys)); grid)
         @test all(isfinite, δc)
     end

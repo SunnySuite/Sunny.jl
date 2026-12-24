@@ -54,17 +54,26 @@ curves. Eigenvectors describing the Bogoliubov bosons are available in
 [`excitations`](@ref).
 
 The magnetic structure in `sys` must be energy minimized, otherwise the Cholesky
-step of the Bogoliubov diagonalization procedure will fail. The parameter
-`regularization` adds a small positive shift to the diagonal of the Hamiltonian
-matrix to avoid numerical issues with quasi-particle modes of vanishing energy.
-Physically, this shift can be interpreted as application of an inhomogeneous
-field aligned with the magnetic ordering.
+step of the Bogoliubov diagonalization procedure will fail, unless a corrected
+vacuum stabilizes it (see below). The parameter `regularization` adds a small
+positive shift to the diagonal of the Hamiltonian matrix to avoid numerical
+issues with quasi-particle modes of vanishing energy. Physically, this shift can
+be interpreted as application of an inhomogeneous field aligned with the
+magnetic ordering.
 
-A `SpinWaveTheory` may carry a Gaussian vacuum other than the harmonic one; see
-`Sunny.to_hartree_fock_corrected_vacuum` and `Sunny.to_self_consistent_vacuum`.
-Its quadratic Hamiltonian then includes the vacuum's correction, which
-determines `dispersion`, `intensities`, and every other LSWT quantity, while the
-``1/s`` corrections expand the bosons about it.
+Corrections beyond linear spin wave theory, at one-loop order, are available in
+[`corrected_intensities`](@ref), [`corrected_energy_per_site`](@ref), and
+[`corrected_magnetic_moments`](@ref). The [`boson_density`](@ref) signals
+whether the expansion is under control.
+
+A `SpinWaveTheory` may carry a non-harmonic vacuum, see
+[`to_one_step_vacuum`](@ref) and [`to_self_consistent_vacuum`](@ref). Its
+quadratic Hamiltonian then includes the vacuum's correction, which modifies
+linear spin wave quantities like `dispersion`, `intensities`. The one-loop
+corrections employ the vacuum only as a reference state: static quantities are
+expectation values in it, and dynamical ones subtract its correction as a
+counterterm. Corrected observables then agree to one-loop order independent of
+vacuum choice (assuming that the harmonic vacuum exists) except near soft modes.
 """
 struct SpinWaveTheory <: AbstractSpinWaveTheory
     sys              :: System       # Private clone, immutable
@@ -418,9 +427,8 @@ function excitations_supercell!(ws::BogoliubovWorkspace, H, swt::SpinWaveTheory,
     hamiltonian_matrix!(H, swt, q_supercell)
     return bogoliubov_or_throw!(ws, H) do
         q = vec3_to_string(from_supercell_rlu(swt.sys, q_supercell))
-        isempty(swt.vacuum.correction) ? "Not an energy-minimum; wavevector q = $q unstable." :
-            "Quadratic Hamiltonian of the Gaussian vacuum is not positive definite at wavevector q = $q. If \
-             quantum fluctuations stabilize the structure, see `Sunny.to_self_consistent_vacuum`."
+        isempty(swt.vacuum.correction) ? "Not an energy-minimum; wavevector q = $q unstable" :
+            "The corrected vacuum is not positive definite at wavevector q = $q"
     end
 end
 

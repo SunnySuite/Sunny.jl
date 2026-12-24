@@ -15,7 +15,7 @@ function checked_grid(swt, grid)
     vgrid = swt.vacuum.grid
     isnothing(vgrid) || vgrid == grid ||
         error("Grid mismatch; use `grid = swt.vacuum.grid` for this self-consistent vacuum")
-    grid isa NTuple{3, Integer} || error("Expected `grid` to be dimensions (n1, n2, n3), got $grid. See `auto_grid`.")
+    grid isa NTuple{3, Integer} || error("Expected `grid` of form (n1, n2, n3), got $grid. See `auto_loop_grid`.")
     return Int.(grid)
 end
 
@@ -76,7 +76,7 @@ struct LoopGrid
     npts::Int
 end
 
-function loop_wavevectors(dims, q_supercell=zero(Vec3))
+function LoopGrid(dims::NTuple{3, Integer}, q_supercell=zero(Vec3))
     offsets = ntuple(3) do d
         t = mod(dims[d] * q_supercell[d], 1)
         t < 1/2 ? (t + 1)/2 : t/2
@@ -114,7 +114,7 @@ function foreach_magnon_pair(f, swt::SpinWaveTheory, q_supercell, grid::LoopGrid
 end
 
 """
-    auto_grid(swt::SpinWaveTheory, Δε)
+    auto_loop_grid(swt::SpinWaveTheory, Δε)
 
 Dimensions `(n1, n2, n3)` of a uniform momentum-space grid on which two-magnon
 energies step by about `Δε` between neighboring points. A reasonable default is
@@ -135,7 +135,7 @@ falls only as `Δε/η` in two dimensions, and as `(Δε/η)^2` in three. In two
 dimensions it is about 1–2% at `Δε = η`. Off-scale intensity near a soft mode
 converges more slowly still.
 """
-function auto_grid(swt, Δε)
+function auto_loop_grid(swt, Δε)
     check_corrections_supported(swt)
     0 < Δε < Inf || error("Grid resolution (by default `η`) must be positive, got $Δε")
     # Every frequency-dependent integrand here is a function of the pair energy
@@ -143,7 +143,9 @@ function auto_grid(swt, Δε)
     # x to within Δε ≲ η. The range x sweeps along a direction is estimated by
     # the range each band sweeps along a line, doubled for the two magnons; a
     # non-dispersing direction needs no grid. The band ranges are sampled on a
-    # fixed coarse grid, independent of the one being chosen.
+    # fixed coarse grid, independent of the one being chosen. The energies are
+    # those of the vacuum modes, which exist even where LSWT is unstable with
+    # real frequencies, some modes then having negative energy.
     ncoarse = 8
     L = nbands(swt)
     H = zeros(ComplexF64, 2L, 2L)
@@ -151,7 +153,9 @@ function auto_grid(swt, Δε)
     ε = zeros(L, ncoarse, ncoarse, ncoarse)
     for i in 1:ncoarse, j in 1:ncoarse, k in 1:ncoarse
         q = Vec3((i - 1/2)/ncoarse, (j - 1/2)/ncoarse, (k - 1/2)/ncoarse)
-        view(ε, :, i, j, k) .= view(excitations_supercell!(ws, H, swt, q), 1:L)
+        U = vacuum_modes!(ws, H, swt, q)
+        hamiltonian_matrix!(H, swt, q)
+        view(ε, :, i, j, k) .= sort(real(diag(U' * H * U)); rev=true)
     end
 
     return ntuple(3) do d

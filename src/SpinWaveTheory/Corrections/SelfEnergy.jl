@@ -38,15 +38,15 @@
 # point integrate the loop exactly.
 
 """
-    cubic_self_energy(swt::SpinWaveTheory, qpts; η, grid=auto_grid(swt, η))
+    cubic_self_energy(swt::SpinWaveTheory, qpts; η, grid=auto_loop_grid(swt, η))
 
 On-shell self-energy of each magnon due to the cubic term of the
 Holstein-Primakoff expansion, ``Σ_n(𝐪, ε_{𝐪n})``, where ``ε`` are the energies
 of the quasi-particles of the Gaussian state of `swt`, by default the
 [`dispersion`](@ref) of linear spin wave theory. Returns an array of complex
 numbers with the same shape as `dispersion(swt, qpts)`. The real part is a
-correction to the magnon energy of relative order ``1/s``, and should be added
-to the mean-field corrections of [`hartree_fock_correction`](@ref) and
+one-loop correction to the magnon energy, and should be added to the mean-field
+corrections of [`hartree_fock_correction`](@ref) and
 [`tadpole_correction`](@ref), which enter at the same order. Minus the imaginary
 part is the half-width of the magnon peak, arising from decay into the
 two-magnon continuum, which [`corrected_intensities`](@ref) resolves. For the
@@ -67,12 +67,12 @@ more readily, and only its frequency dependence is regularized by `η`, so that 
 soft band does not shift with `η`.
 
 The loop integral is summed on a uniform `grid`, set by default as
-[`auto_grid`](@ref).
+[`auto_loop_grid`](@ref).
 
 Because only the diagonal part of the self-energy is returned, the result is
 unreliable where two bands are degenerate.
 """
-function cubic_self_energy(swt::SpinWaveTheory, qpts; η, grid=auto_grid(swt, η))
+function cubic_self_energy(swt::SpinWaveTheory, qpts; η, grid=auto_loop_grid(swt, η))
     check_corrections_supported(swt)
     η > 0 || error("Broadening η must be positive")
     grid = checked_grid(swt, grid)
@@ -89,7 +89,7 @@ function cubic_self_energy(swt::SpinWaveTheory, qpts; η, grid=auto_grid(swt, η
         # frequencies are built and only their diagonals are kept.
         k = to_supercell_rlu(swt.sys, q)
         ωs = excitations_supercell!(ws, H, swt, k)[1:L]
-        Σ = cubic_self_energy_at(swt, terms3, k, [ωs .+ im*η; im*η; 0], loop_wavevectors(grid, k), η)
+        Σ = cubic_self_energy_at(swt, terms3, k, [ωs .+ im*η; im*η; 0], LoopGrid(grid, k), η)
         δ = static_shift(Σ[:, :, L+1], Σ[:, :, L+2])
         view(ret, :, iq) .= [Σ[n, n, n] + δ[n, n] for n in 1:L]
     end
@@ -98,38 +98,51 @@ function cubic_self_energy(swt::SpinWaveTheory, qpts; η, grid=auto_grid(swt, η
 end
 
 """
-    corrected_dispersion(swt::SpinWaveTheory, qpts, scheme; η, grid=auto_grid(swt, η),
-                         threaded=false, verbose=false)
+    dressed_poles_on_shell(swt::SpinWaveTheory, qpts; η, grid=auto_loop_grid(swt, η),
+                           threaded=false, verbose=false)
 
-Corrected magnon energies, with the same shape as [`dispersion`](@ref). These
-are the dressed poles of [`corrected_intensities`](@ref) with the same settings.
-Only the `:one_loop_on_shell` scheme is currently supported, which shifts each
-band ``n`` at strict order ``1/s`` by the real part of its on-shell self-energy
-``Σ_{nn}(ε_n)``.
+Magnon energies and half-widths at strict one-loop order. These are the poles of
+[`corrected_intensities`](@ref) in its `:one_loop_on_shell` scheme. Each band
+``n`` is shifted by the real part of its on-shell self-energy ``Σ_{nn}(ε_n)``,
+and broadened by minus its imaginary part, which arises from decay into two
+magnons. Returns `(; disp, widths)`, each with the same shape as
+[`dispersion`](@ref).
 
 Bands do not mix, except within exactly degenerate subspaces, where the shifts
 are the eigenvalues of the self-energy, as degenerate perturbation theory
 requires. Near an accidental crossing of bands that couple, the result is
 unreliable.
 
-For a structure without cubic vertices, e.g. collinear order in `:dipole` mode,
-use instead [`corrected_dispersion_static`](@ref). It gives the same shifts
-without the need for `η`, and can be orders of magnitude faster.
+The broadening `η` regulates the integral over the two-magnon continuum. A band
+softer than about `2η` is not resolved, and its correction is switched off
+smoothly.
+
+Without cubic vertices, e.g. collinear order in `:dipole` mode, the self-energy
+is static and the widths vanish. Then [`dressed_poles_static`](@ref) is
+preferable: it takes the limit ``η → 0`` and can be much faster.
 """
-function corrected_dispersion(swt::SpinWaveTheory, qpts, scheme; η, grid=auto_grid(swt, η),
-                              threaded=false, verbose=false)
-    scheme == :one_loop_on_shell ||
-        error("Scheme `:one_loop_on_shell` is currently required; consider the more general `corrected_intensities`")
+function dressed_poles_on_shell(swt::SpinWaveTheory, qpts; η, grid=auto_loop_grid(swt, η),
+                                threaded=false, verbose=false)
     qpts = convert(AbstractQPoints, qpts)
     L = nbands(swt)
+    disp = zeros(L, length(qpts.qs))
+    widths = zeros(L, length(qpts.qs))
     ol = OneLoop(swt; η, grid)
     channels = zeros(num_observables(swt.measure), 0)
-    λs = zeros(L, length(qpts.qs))
-    desc = verbose ? "corrected_dispersion " : nothing
-    foreach_chunked(Returns(nothing), eachindex(qpts.qs); threaded, warn_blas=true, desc) do _, iq
-        λs[:, iq] = on_shell_poles(SelfEnergy(ol, qpts.qs[iq]; channels)).λ[1:L]
+
+    if verbose
+        println("dressed_poles_on_shell")
+        isempty(ol.terms3) && printstyled("  Cubic vertices vanish; consider dressed_poles_static\n"; color=Base.warn_color())
+        println("  loop grid       $(join(ol.grid, "×")) = $(prod(ol.grid)) points")
     end
-    return reshape(λs, L, size(qpts.qs)...)
+    desc = verbose ? "  wavevectors     " : nothing
+    foreach_chunked(Returns(nothing), eachindex(qpts.qs); threaded, warn_blas=true, desc) do _, iq
+        (; λ, Γ) = on_shell_poles(SelfEnergy(ol, qpts.qs[iq]; channels))
+        disp[:, iq] = λ[1:L]
+        widths[:, iq] = Γ[1:L]
+    end
+    shape = (L, size(qpts.qs)...)
+    return (; disp=reshape(disp, shape), widths=reshape(widths, shape))
 end
 
 # Nambu matrix self-energy Σ̂_{mm′}(𝐪, z) of the cubic vertex alone, at the
@@ -137,12 +150,12 @@ end
 # the derivation above. Returns an array of size (2L, 2L, length(zs)). The
 # internal lines are the quasi-particles of the Gaussian state of `swt`, which
 # are also the basis of the external legs.
-function cubic_self_energy_matrix(swt::SpinWaveTheory, q, zs; η, grid=auto_grid(swt, η))
+function cubic_self_energy_matrix(swt::SpinWaveTheory, q, zs; η, grid=auto_loop_grid(swt, η))
     check_corrections_supported(swt)
     η > 0 || error("Broadening η must be positive")
     grid = checked_grid(swt, grid)
     k = to_supercell_rlu(swt.sys, q)
-    return cubic_self_energy_at(swt, cubic_monomials(swt), k, zs, loop_wavevectors(grid, k), η)
+    return cubic_self_energy_at(swt, cubic_monomials(swt), k, zs, LoopGrid(grid, k), η)
 end
 
 # Calls `f(a, b, w, u, x, p, T1, T2)` for each pair of internal magnon lines
@@ -281,10 +294,10 @@ end
 # slots to two outgoing and two incoming operators, and carries the phase of the
 # total momentum 𝐪. It is finite and independent of the loop grid, of rank a
 # few dozen for a nearest-neighbour model, and is symmetric under exchanging the
-# two lines, so that summing only one line pair of each partner, as
-# `loop_wavevectors` does, is exact. Only number-conserving terms enter: those
-# coupling a pair to its Nambu mirror cross a gap of at least twice the
-# two-magnon threshold, and so act only at second order in V.
+# two lines, so that summing only one line pair of each partner, as `LoopGrid`
+# does, is exact. Only number-conserving terms enter: those coupling a pair to
+# its Nambu mirror cross a gap of at least twice the two-magnon threshold, and
+# so act only at second order in V.
 #
 # Diagonalizing C = U Λ U† and scaling the channel rows by √|Λ| gives the
 # signature σ = sign(Λ), in which the Woodbury identity resums the ladder in
@@ -334,21 +347,10 @@ function pair_channels(terms4::Vector{BosonMonomial{4}}, q_supercell, L)
     return (; labels, R, σ=sign.(λ[keep]))
 end
 
-"""
-    OneLoop(swt::SpinWaveTheory; energies=nothing, η, grid=auto_grid(swt, η))
-
-The one-loop expansion about the Gaussian state of `swt`, with everything that
-is common to all wavevectors: the mean-field, tadpole and anisotropy corrections
-to the quadratic Hamiltonian, the corrections to the observables, and the
-resolution of the loop integrals. Keywords are as in
-[`corrected_intensities`](@ref). The self-energy at a wavevector is then
-[`SelfEnergy`](@ref). The mean fields are taken on the loop grid, so that static
-and dynamic shifts cancel exactly at each Goldstone mode.
-"""
 struct OneLoop
     swt       :: SpinWaveTheory
     η         :: Float64
-    loop_grid :: NTuple{3, Int}
+    grid      :: NTuple{3, Int}
     # Δ/η = 0.1 gives a binning error of order 0.01, below the grid error of a
     # 2D magnet with a Goldstone mode. Given evenly spaced `energies`, the width
     # is reduced to divide their step, so that the Cauchy transform onto them is
@@ -367,17 +369,28 @@ struct OneLoop
     static    :: QuadraticTable
     words2    :: Matrix{Vector{BosonMonomial{2}}}
 
-    function OneLoop(swt, η, loop_grid, bin_width, terms3, terms4, terms2, δc, δpair)
+    function OneLoop(swt, η, grid, bin_width, terms3, terms4, terms2, δc, δpair)
         static = static_table(swt, terms2)
         words2 = map(vcat, observable_words2(swt), δpair)
-        return new(swt, η, loop_grid, bin_width, terms3, terms4, terms2, δc, δpair, static, words2)
+        return new(swt, η, grid, bin_width, terms3, terms4, terms2, δc, δpair, static, words2)
     end
 end
 
-function OneLoop(swt::SpinWaveTheory; energies=nothing, η, grid=auto_grid(swt, η))
+"""
+    OneLoop(swt::SpinWaveTheory; energies=nothing, η, grid=auto_loop_grid(swt, η))
+
+The one-loop expansion about the Gaussian state of `swt`, with everything that
+is common to all wavevectors: the mean-field, tadpole and anisotropy corrections
+to the quadratic Hamiltonian, the corrections to the observables, and the
+resolution of the loop integrals. Keywords are as in
+[`corrected_intensities`](@ref). The self-energy at a wavevector is then
+`SelfEnergy`. The mean fields are taken on the loop grid, so that static and
+dynamic shifts cancel exactly at each Goldstone mode.
+"""
+function OneLoop(swt::SpinWaveTheory; energies=nothing, η, grid=auto_loop_grid(swt, η))
     check_corrections_supported(swt)
     η > 0 || error("Regulator `η` must be positive.")
-    loop_grid = checked_grid(swt, grid)
+    grid = checked_grid(swt, grid)
 
     # A negligible cubic vertex is dropped outright, e.g. collinear order in
     # dipole mode, so that everything it generates is exactly zero
@@ -386,7 +399,7 @@ function OneLoop(swt::SpinWaveTheory; energies=nothing, η, grid=auto_grid(swt, 
 
     terms4 = quartic_monomials(swt)
     g = contractions(swt, Iterators.flatten((terms3, terms4, all_observable_monomials(swt, Val{3}()),
-                                             all_observable_monomials(swt, Val{4}()))), loop_grid)
+                                             all_observable_monomials(swt, Val{4}()))), grid)
     tad = isempty(terms3) ? nothing : tadpole(swt, terms3, g)
     terms2 = [mean_field(terms4, g).terms2
               isnothing(tad) ? BosonMonomial{2}[] : tad.terms2
@@ -398,7 +411,7 @@ function OneLoop(swt::SpinWaveTheory; energies=nothing, η, grid=auto_grid(swt, 
         dω = (last(energies) - first(energies)) / (length(energies) - 1)
         bin_width = dω / cld(dω, bin_width)
     end
-    return OneLoop(swt, η, loop_grid, bin_width, terms3, terms4, terms2, δc, δpair)
+    return OneLoop(swt, η, grid, bin_width, terms3, terms4, terms2, δc, δpair)
 end
 
 """
@@ -413,9 +426,9 @@ Gaussian state. The magnon Green's function of `:one_loop` is then
 
 with `Ĩ = Diagonal([ones(L); -ones(L)])` and `Σ.ε` the signed energies of the
 vacuum. The field `Σ.T` is the Bogoliubov matrix of the vacuum at `q`, and `Σ.w`
-the amplitudes of the observables, corrected at ``O(1/s)``, in the same basis.
-Evaluating `Σ(z)` is cheap, so that e.g. a pole equation ``\\det G^{-1}(ω) = 0``
-can be solved by root finding.
+the amplitudes of the observables, corrected at one-loop order, in the same
+basis. Evaluating `Σ(z)` is cheap, so that e.g. a pole equation ``\\det
+G^{-1}(ω) = 0`` can be solved by root finding.
 
 Given a matrix `channels` B with one row per observable, the observables are
 replaced by the linear combinations Σ_μ B[μ, c] A_μ, one per column c. The
@@ -439,7 +452,7 @@ struct SelfEnergy
 end
 
 function SelfEnergy(ol::OneLoop, q; channels=nothing, ladder=false)
-    (; swt, loop_grid, bin_width) = ol
+    (; swt, grid, bin_width) = ol
     (; sys) = swt
     L = nbands(swt)
     q_supercell = to_supercell_rlu(sys, q)
@@ -456,10 +469,10 @@ function SelfEnergy(ol::OneLoop, q; channels=nothing, ladder=false)
     accum_observable_corrections!(u, swt, q_global, ol.δc)
     w = T' * u * B
 
-    grid = loop_wavevectors(loop_grid, q_supercell)
+    loopgrid = LoopGrid(grid, q_supercell)
     words2 = observable_pair_monomials(swt, q_global, B; ol.words2)
     chans = ladder ? pair_channels(ol.terms4, q_supercell, L) : nothing
-    (; decay, source) = pair_measures(swt, ol.terms3, q_supercell, grid; bin_width, words2, chans)
+    (; decay, source) = pair_measures(swt, ol.terms3, q_supercell, loopgrid; bin_width, words2, chans)
     return SelfEnergy(ol.η, ε, T, Σstat, w, decay, source, ladder ? chans.σ : Float64[])
 end
 

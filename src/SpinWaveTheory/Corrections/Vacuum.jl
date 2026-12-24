@@ -132,7 +132,7 @@ function vacuum_modes!(ws::BogoliubovWorkspace, H, swt::SpinWaveTheory, q_superc
     tol = sqrt(eps()) * opnorm(H, 1)
     unstable() = InstabilityError("Quadratic Hamiltonian of the vacuum dynamically unstable at supercell \
                                    wavevector $(vec3_to_string(q_supercell)). If quantum fluctuations \
-                                   stabilize the structure, see `Sunny.to_self_consistent_vacuum`.")
+                                   stabilize the structure, see `to_self_consistent_vacuum`.")
     all(x -> abs(imag(x)) < tol, λ) || throw(unstable())
     # Within each cluster of degenerate frequencies, eigen returns an arbitrary
     # basis. The positive-norm part of an orthonormal basis of the cluster is a

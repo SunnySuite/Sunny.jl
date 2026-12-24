@@ -38,11 +38,11 @@
 # certifies every term by comparing to exact diagonalization of a cluster with
 # anisotropic interactions and readouts.
 #
-#     Vacuum       to_hartree_fock_corrected_vacuum, to_self_consistent_vacuum,
+#     Vacuum       to_one_step_vacuum, to_self_consistent_vacuum,
 #                  GoldstonePin
-#     Spectra      corrected_intensities, corrected_dispersion,
-#                  corrected_dispersion_static
-#     Statics      corrected_energy_per_site, gaussian_energy_per_site,
+#     Spectra      corrected_intensities, dressed_poles_on_shell,
+#                  dressed_poles_static
+#     Statics      corrected_energy_per_site, variational_energy_per_site,
 #                  boson_density, corrected_magnetic_moments
 #     Pieces       hartree_fock_correction, tadpole_correction,
 #                  observable_corrections, anisotropy_correction,

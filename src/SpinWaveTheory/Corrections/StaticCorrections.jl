@@ -9,11 +9,11 @@
 Decouples the four-boson term of the Holstein-Primakoff expansion into a
 mean-field correction to the quadratic (LSWT) Hamiltonian, with mean fields
 taken in the Gaussian state of `swt`, by default the LSWT ground state. The
-correction is smaller than the LSWT Hamiltonian by a factor of order ``1/s``.
-Returns `(; terms2, δE)`, where `terms2` is a correction to the quadratic
-Hamiltonian, e.g. for [`static_self_energy`](@ref), and `δE` is a correction to
-the energy per site. The theory about the vacuum of the corrected Hamiltonian is
-[`to_hartree_fock_corrected_vacuum`](@ref).
+correction is one order smaller than the LSWT Hamiltonian. Returns `(; terms2,
+δE)`, where `terms2` is a correction to the quadratic Hamiltonian, e.g. for
+[`static_self_energy`](@ref), and `δE` is a correction to the energy per site.
+[`to_one_step_vacuum`](@ref) builds the vacuum of the corrected Hamiltonian,
+together with the [`anisotropy_correction`](@ref).
 
 The LSWT Hamiltonian need not be positive definite. If its frequencies are real,
 as for a structure that quantum fluctuations select from a classically
@@ -33,38 +33,37 @@ function hartree_fock_correction(swt::SpinWaveTheory; tol=0.01, grid=nothing)
 end
 
 """
-    to_hartree_fock_corrected_vacuum(swt::SpinWaveTheory; tol=0.01, grid=nothing)
+    to_one_step_vacuum(swt::SpinWaveTheory; tol=0.01, grid=nothing)
 
 A copy of `swt` about the vacuum of its quadratic Hamiltonian corrected by one
-mean-field step. Iterating to self-consistency would yield
-[`to_self_consistent_vacuum`](@ref). Its `dispersion` and `intensities` are
-those of the corrected quadratic Hamiltonian. The ``1/s`` corrections, e.g.
-[`corrected_intensities`](@ref), expand the bosons about this vacuum and
-subtract its correction again as a counterterm, so that where both vacua exist
-the results agree through first order in ``1/s``, except near a soft mode, as
-described below.
+mean-field step: the Hartree-Fock decoupling of the four-boson term plus the
+anisotropy correction. This Gaussian vacuum can be used directly by `dispersion`
+and `intensities`, and as a reference state for [`corrected_intensities`](@ref).
 
-For spectra, the default harmonic vacuum of `SpinWaveTheory` is usually the best
-choice. A corrected vacuum is useful when linear spin wave theory is unstable
-but its frequencies are real, e.g. for order by disorder, or gapless where no
-continuous symmetry is broken, e.g. the up-up-down plateau of the triangular
-antiferromagnet. Quantum fluctuations then gap or stabilize the structure, about
-which the harmonic vacuum has no proper quasi-particles.
+Two common use cases: (1) If the harmonic vacuum is energetically unstable (some
+Bogoliubov modes have negative energy, but all frequencies are real) then the
+one-step vacuum may stabilize spin wave calculations. (2) If linear spin wave
+theory has soft modes unprotected by symmetry, e.g. order by disorder or the
+up-up-down plateau of the triangular antiferromagnet, then the one-step vacuum
+introduces quantum fluctuations that can gap these modes.
 
-Avoid this vacuum for a structure with a Goldstone mode and a cubic vertex, e.g.
-a canted antiferromagnet. About the harmonic vacuum, the ``1/s`` corrections
-keep the Goldstone mode gapless, because the mean field, the tadpole, and the
-cubic self-energy cancel there exactly. This vacuum contains the mean field
-alone, rediagonalized, which gaps the mode by a fraction of order
-``\\sqrt{1/s}`` of the bandwidth, and the ``1/s`` corrections about it do not
-close that gap.
+The vacuum correction becomes dangerous when a Goldstone mode coexists with
+cubic vertices, e.g. in a canted antiferromagnet. There the mode is gapless only
+because the mean field and the cubic vertices cancel. A corrected vacuum
+includes the mean field but not the cubic vertices, so the cancellation fails.
+At a zero mode, the leftover shift opens a gap that grows as its square root,
+far larger than the shift itself, and too large for a one-loop correction to
+remove.
 
 Integration over the Brillouin zone is by adaptive cubature to the relative
 tolerance `tol`, or on a uniform `grid` if specified.
+
+Consider instead [`to_self_consistent_vacuum`](@ref) if linear spin wave theory
+is dynamically unstable (poles with complex frequencies).
 """
-function to_hartree_fock_corrected_vacuum(swt::SpinWaveTheory; tol=0.01, grid=nothing)
-    (; terms2) = hartree_fock_correction(swt; tol, grid)
-    return swt_with_vacuum(swt; correction=terms2, info=(; method=:hartree_fock))
+function to_one_step_vacuum(swt::SpinWaveTheory; tol=0.01, grid=nothing)
+    correction = [hartree_fock_correction(swt; tol, grid).terms2; anisotropy_correction(swt).terms2]
+    return swt_with_vacuum(swt; correction, info=(; method=:hartree_fock))
 end
 
 # Mean-field decoupling of the quartic monomials with contractions `g`. One
@@ -82,12 +81,13 @@ end
 """
     GoldstonePin(q)
 
-A constraint for [`to_self_consistent_vacuum`](@ref) that keeps the Goldstone
-mode at wavevector `q` (RLU) exactly gapless. At each iterate a uniform onsite
-term ``μ Σ_i b^†_i b_i`` is added, with ``μ`` chosen so that the quadratic
+A constraint for [`to_self_consistent_vacuum`](@ref), passed as
+`constraints=(GoldstonePin(q),)`, that keeps the Goldstone mode at wavevector
+`q` (RLU) exactly gapless. At each iterate a uniform onsite term
+``μ Σ_i b^†_i b_i`` is added, with ``μ`` chosen so that the quadratic
 Hamiltonian has a zero mode at `q`, like the Lagrange multiplier of modified
 spin-wave theory. The resulting state is not stationary in
-[`gaussian_energy_per_site`](@ref), and since [`corrected_intensities`](@ref)
+[`variational_energy_per_site`](@ref), and since [`corrected_intensities`](@ref)
 subtracts every correction of the state as a counterterm, it removes the pin
 again. The pinned spectrum itself is that of [`intensities`](@ref).
 """
@@ -115,48 +115,57 @@ function constraint_terms(pin::GoldstonePin, swt, terms2)
 end
 
 """
-    to_self_consistent_vacuum(swt::SpinWaveTheory; grid, relax_spins=false, constraints=(),
+    to_self_consistent_vacuum(swt::SpinWaveTheory; grid, guess=swt, relax_spins=false,
                               scf_tol=1e-8, maxiters=200, memory=5)
 
 A copy of `swt` about the vacuum that reproduces its own mean field, i.e.
-self-consistent Hartree-Fock-Bogoliubov, the fixed point of
-[`to_hartree_fock_corrected_vacuum`](@ref). It is stationary in
-[`gaussian_energy_per_site`](@ref) among Gaussian states. The outcome of the
-iteration is reported in `vacuum.info` of the result.
+self-consistent Hartree-Fock-Bogoliubov. It is a fixed point of
+[`to_one_step_vacuum`](@ref), and typically a local minimum of
+[`variational_energy_per_site`](@ref). This vacuum can be used directly by
+`dispersion` and `intensities`, and as a reference state for
+[`corrected_intensities`](@ref).
 
-This is a good vacuum to use for static properties. Being variational, its
-energy is an upper bound suited to comparing candidate structures, and with
-`relax_spins=true` its derivatives in any coupling obey the Hellmann-Feynman
-theorem, e.g. the magnetization is the expectation value of the moment. It is
-not suited to spectra: self-consistency resums one class of higher-order terms
-and drops others of the same order, which is uncontrolled. It gaps the Goldstone
-mode of a broken continuous symmetry, and with a cubic vertex the ``1/s``
-corrections about it no longer close that gap.
+The self-consistent vacuum addresses many of the same needs as
+[`to_one_step_vacuum`](@ref) by providing a partial correction to linear spin
+wave theory. Additionally, it can sometimes yield meaningful results when the
+harmonic vacuum is dynamically unstable, i.e., has poles with complex
+frequencies. Like the one-step vacuum, it is unsuited to a Goldstone mode that
+coexists with cubic vertices.
 
-`grid` must be grid dimensions `(n1, n2, n3)`. The vacuum records it as
-`vacuum.grid`, and every ``1/s`` correction about it must then be called with
-`grid = swt.vacuum.grid`; any other `grid` is an error. A shared grid is
-required for the Ward identity to hold exactly, as needed to keep Goldstone
-modes gapless.
+The `relax_spins=true` option is available only in `:dipole` mode. It relaxes
+the spin directions and the vacuum simultaneously.
 
-With `relax_spins=true`, quantum fluctuations relax the magnetic structure as
-well: the spins rotate until the energy is stationary jointly in the vacuum and
-their directions, e.g. shifting the canting angle in a field, as the tadpole
-does at first order. Otherwise the spins of `swt` are kept, and derivatives miss
-the term from their relaxation. Only mode `:dipole` is supported.
+Integration over the Brillouin zone requires a uniform `grid`, best chosen with
+`auto_loop_grid(swt, Δε)`. For static properties, `Δε` about a tenth of the
+bandwidth is often sufficient. If dynamics is the target, `Δε` should be
+comparable to the desired energy regulator `η`. Subsequent one-loop calculations
+must use `grid = swt.vacuum.grid` for consistency.
 
-Each of `constraints`, e.g. [`GoldstonePin`](@ref), adds terms to the correction
-at every iterate, and the multipliers that fix them are reported in
-`vacuum.info`. The iteration starts from the vacuum of `swt`, so that a previous
-result, e.g. on a coarser grid, is a warm start. Starting from a vacuum that is
-not positive definite, including the harmonic one where LSWT is unstable, is
-allowed. An `InstabilityError` is thrown if the fixed point itself is not
-positive definite.
+The iteration starts from the vacuum of `guess`, which may not be positive
+definite. If the spin directions of `guess` differ from `swt`, then
+`relax_spins=true` becomes required. Anderson mixing over the last `memory`
+iterates accelerates convergence to `scf_tol` within `maxiters` iterations, and
+`vacuum.info` reports the outcome. An `InstabilityError` is thrown if the fixed
+point is not positive definite.
+
+Consider instead [`to_one_step_vacuum`](@ref) if a first-order correction about
+a dynamically stable harmonic vacuum suffices. It needs no iteration and no
+fixed `grid`.
 """
-function to_self_consistent_vacuum(swt::SpinWaveTheory; grid, relax_spins=false, constraints=(),
+function to_self_consistent_vacuum(swt::SpinWaveTheory; grid, guess=swt, relax_spins=false, constraints=(),
                                    scf_tol=1e-8, maxiters=200, memory=5)
     grid isa NTuple{3, Integer} || error("Self-consistency needs grid dimensions `grid = (n1, n2, n3)`.")
     grid = Int.(grid)
+    if guess !== swt
+        # The correction is written in the local labels of the frames of
+        # `guess`, so it can only be carried over together with them.
+        (frames, frames′) = (guess.vacuum.frames, swt.vacuum.frames)
+        size(frames) == size(frames′) && all(size.(frames) .== size.(frames′)) ||
+            error("Guess must have the same sites and mode as `swt`")
+        relax_spins || all(frames .≈ frames′) ||
+            error("Guess has different spin directions; use `relax_spins=true` to adopt them")
+        swt = swt_with_vacuum(swt; frames=relax_spins ? frames : frames′, correction=guess.vacuum.correction)
+    end
     opts = (; constraints, scf_tol, maxiters, memory)
     relax_spins || return to_self_consistent_vacuum_aux(swt, grid; opts...)
 
@@ -190,13 +199,14 @@ function to_self_consistent_vacuum_aux(swt::SpinWaveTheory, grid::NTuple{3, Int}
     check_corrections_supported(swt)
     L = nbands(swt)
     terms4 = quartic_monomials(swt)
+    aniso = anisotropy_correction(swt).terms2
     probe = grid_points(grid)
     shifted(terms2, s) = swt_with_vacuum(swt; correction=[terms2; uniform_shift(s, L)])
 
-    # The mean field of `g` with the terms of each constraint, and their
-    # multipliers
+    # The mean field of `g`, the anisotropy correction, and the terms of each
+    # constraint, with their multipliers
     function correction(g)
-        terms2 = mean_field(terms4, g).terms2
+        terms2 = [mean_field(terms4, g).terms2; aniso]
         info = (;)
         for c in constraints
             (extra, i) = constraint_terms(c, swt, terms2)
@@ -284,9 +294,10 @@ end
 # `frame_labels`
 function frame_energy(swt::SpinWaveTheory, frames, g)
     sw = swt_with_vacuum(swt; frames)
-    E = wick_expectation(sw.monomials.quadratic, g, nothing) +
+    (; terms2, δE) = anisotropy_correction(sw)
+    E = wick_expectation(sw.monomials.quadratic, g, nothing) + wick_expectation(terms2, g, nothing) +
         wick_expectation(quartic_monomials(sw), g, nothing; nfactors=2)
-    return sw.classical_energy + anisotropy_correction(sw).δE + real(E) / nsites(uncontracted_system(sw.sys))
+    return sw.classical_energy + δE + real(E) / nsites(uncontracted_system(sw.sys))
 end
 
 # Every Nambu combination of the slot pairs of H₂ and H₄, as unit monomials. A
@@ -296,7 +307,7 @@ end
 function frame_labels(swt::SpinWaveTheory)
     L = nbands(swt)
     ret = BosonMonomial{2}[]
-    for (; as, ns) in Iterators.flatten((swt.monomials.quadratic, quartic_monomials(swt)))
+    for (; as, ns) in Iterators.flatten((swt.monomials.quadratic, anisotropy_correction(swt).terms2, quartic_monomials(swt)))
         for p in eachindex(as), q in p+1:lastindex(as)
             (i, j) = (mod1(as[p], L), mod1(as[q], L))
             for a in (i, L+i), b in (j, L+j)
@@ -355,9 +366,9 @@ end
     tadpole_correction(swt::SpinWaveTheory; tol=0.01, grid=nothing)
 
 Computes the shift of the ordered magnetic structure caused by zero-point
-fluctuations, which appears at relative order ``1/s``. An example is the change
-in canting angle of an antiferromagnet in an applied field. Returns `(; terms2,
-δE, v)`, where `terms2` is a correction to the quadratic Hamiltonian, e.g. for
+fluctuations, which appears at one-loop order. An example is the change in
+canting angle of an antiferromagnet in an applied field. Returns `(; terms2, δE,
+v)`, where `terms2` is a correction to the quadratic Hamiltonian, e.g. for
 [`static_self_energy`](@ref), `δE` is a correction to the energy per site, and
 `v` is the boson displacement that realizes the shift, which
 [`observable_corrections`](@ref) and [`corrected_magnetic_moments`](@ref) need.
@@ -436,8 +447,8 @@ end
 """
     observable_corrections(swt::SpinWaveTheory; v=nothing, tol=0.01, grid=nothing)
 
-Correction of relative order ``1/s`` to the amplitude for a magnon to be created
-by each observable. Two effects contribute at this order: the cubic term of the
+One-loop correction to the amplitude for a magnon to be created by each
+observable. Two effects contribute at this order: the cubic term of the
 Holstein-Primakoff expansion of the transverse spin components, and the tilt of
 the ordered structure by zero-point fluctuations. The latter requires the boson
 displacement `v` of [`tadpole_correction`](@ref), and is omitted if `v` is
@@ -477,52 +488,61 @@ end
 Energy per site of the magnetic structure, including the leading quantum
 correction.
 
-The correction is the zero-point energy of the harmonic magnons, ``(1/2) Σ_n
-∫d³q ω(𝐪, n)`` over the first magnetic Brillouin zone, less the constant that
-the Holstein-Primakoff normal ordering leaves behind, together with the constant
-that an onsite coupling generates as a quantum operator. The last of these
-vanishes identically in `:dipole` mode, where the renormalized Stevens
-coefficients already make the classical energy exact.
+About the harmonic vacuum, the correction is the zero-point energy of the
+magnons, ``(1/2) Σ_n ∫d³q ω(𝐪, n)`` over the first magnetic Brillouin zone,
+less the constant that the Holstein-Primakoff normal ordering leaves behind,
+together with the constant that an onsite coupling generates as a quantum
+operator. The last of these vanishes identically in `:dipole` mode, where the
+renormalized Stevens coefficients already make the classical energy exact.
+
+If `swt` is constructed to have another vacuum, the quadratic part is evaluated
+in that vacuum, less its correction as a counterterm, which is ``⟨H_2⟩`` in that
+vacuum. Since the harmonic vacuum minimizes ``⟨H_2⟩``, the result differs from
+the harmonic one only at second order in the correction.
 
 Not included are the energy shifts of the tadpole and of the mean field of the
-four-boson term, which appear at higher order in perturbation theory. See
-[`gaussian_energy_per_site`](@ref) for the energy of a Gaussian vacuum, which
-includes the latter.
+four-boson term, which appear at higher order in perturbation theory.
 
 Integration over the Brillouin zone is by adaptive cubature to the relative
 tolerance `tol`, or on a uniform `grid` if specified.
 """
 function corrected_energy_per_site(swt::SpinWaveTheory; tol=0.01, grid=nothing)
-    # Vanishes in :SUN mode, where an onsite coupling enters the boson
-    # Hamiltonian exactly and there is nothing to add.
-    harmonic = swt_with_vacuum(swt)
-    return swt.classical_energy + zero_point_energy(harmonic, static_quadrature(harmonic, grid; tol)) + anisotropy_correction(swt).δE
+    check_corrections_supported(swt)
+    grid = static_quadrature(swt, grid; tol)
+    # ⟨H₂⟩ in the vacuum of `swt` is the zero-point energy of its quadratic
+    # Hamiltonian, which includes the vacuum's correction, less ⟨correction⟩ as
+    # a counterterm. Being stationary about the harmonic vacuum, it differs from
+    # the harmonic result only at second order in the correction.
+    (; correction) = swt.vacuum
+    δE = isempty(correction) ? 0.0 : real(wick_expectation(correction, contractions(swt, correction, grid), nothing))
+    # The anisotropy constant vanishes in :SUN mode, where an onsite coupling
+    # enters the boson Hamiltonian exactly and there is nothing to add.
+    return swt.classical_energy + zero_point_energy(swt, grid) + anisotropy_correction(swt).δE -
+           δE / nsites(uncontracted_system(swt.sys))
 end
 
 """
-    gaussian_energy_per_site(swt::SpinWaveTheory; tol=0.01, grid=nothing)
+    variational_energy_per_site(swt::SpinWaveTheory; tol=0.01, grid=nothing)
 
 Expectation value of the Hamiltonian per site, through its four-boson term, in
-the Gaussian state of `swt`. This is a variational upper bound on the ground
-state energy, which is stationary in [`to_self_consistent_vacuum`](@ref), and so
-suited to comparing candidate structures under self-consistent Hartree-Fock. In
-the harmonic vacuum it is the result of [`corrected_energy_per_site`](@ref) plus
-``⟨H₄⟩``.
+the Gaussian state of `swt`. It is the result of
+[`corrected_energy_per_site`](@ref) plus ``⟨H_4⟩`` and the expectation of the
+anisotropy correction to the quadratic Hamiltonian. It is typically used with
+[`to_self_consistent_vacuum`](@ref), whose vacuum makes it stationary.
 
 Integration over the Brillouin zone is by adaptive cubature to the relative
-tolerance `tol`, or on a uniform `grid` if specified.
+tolerance `tol`, or on a uniform `grid` if specified. A self-consistent
+vacuum requires `grid = swt.vacuum.grid`.
 """
-function gaussian_energy_per_site(swt::SpinWaveTheory; tol=0.01, grid=nothing)
-    check_corrections_supported(swt)
-    grid = static_quadrature(swt, grid; tol)
+function variational_energy_per_site(swt::SpinWaveTheory; tol=0.01, grid=nothing)
     terms4 = quartic_monomials(swt)
-    (; correction) = swt.vacuum
-    g = contractions(swt, Iterators.flatten((correction, terms4)), grid)
-    # ⟨H₂⟩ is the zero-point energy of H₂ plus the correction, less
-    # ⟨correction⟩, and ⟨H₄⟩ is minus the constant of its mean field
-    E₄ = -mean_field(terms4, g).δE - real(wick_expectation(correction, g, nothing))
-    return swt.classical_energy + zero_point_energy(swt, grid) + anisotropy_correction(swt).δE +
-           E₄ / nsites(uncontracted_system(swt.sys))
+    aniso = anisotropy_correction(swt).terms2
+    # ⟨H₄⟩ is minus the constant of its mean field. The anisotropy correction
+    # to H₂ enters at the same order, and with it the energy is stationary in
+    # the self-consistent vacuum, whose mean field includes it.
+    g = contractions(swt, Iterators.flatten((terms4, aniso)), static_quadrature(swt, grid; tol))
+    E = -mean_field(terms4, g).δE + real(wick_expectation(aniso, g, nothing))
+    return corrected_energy_per_site(swt; tol, grid) + E / nsites(uncontracted_system(swt.sys))
 end
 
 # Zero-point energy per site of the vacuum, averaged over the magnetic Brillouin
@@ -550,9 +570,9 @@ end
 
 Zero-point density of Holstein-Primakoff bosons, ``n_i = Σ_α ⟨b^†_{iα}
 b_{iα}⟩``, summed over the flavors ``α`` carried by each site of the magnetic
-cell. This is the small parameter that controls the ``1/s`` expansion: every
-correction in this module is a power of ``n``, so ``n ≪ 1`` is the statement
-that the expansion is converging, and ``n`` of order one means it is not.
+cell. This is the small parameter that controls the loop expansion: every
+correction is a power of ``n``, so ``n ≪ 1`` is the statement that the expansion
+is converging, and ``n`` of order one means it is not.
 
 Use this as the health check for a spin-wave calculation. In `:dipole` mode
 there is one boson per site, and ``n_i`` is also the shortening of the classical
@@ -583,9 +603,9 @@ end
     corrected_magnetic_moments(swt::SpinWaveTheory; tol=0.01, grid=nothing)
 
 Magnetic moments ``μ = -g 𝐒`` in units of the Bohr magneton, corrected at
-relative order ``1/s``, for each site of the magnetic cell. Compare to the
-classical [`magnetic_moments`](@ref), which this reduces to when the correction
-is switched off.
+one-loop order, for each site of the magnetic cell. Compare to the classical
+[`magnetic_moments`](@ref), which this reduces to when the correction is
+switched off.
 
 Zero-point fluctuations act on the ordered structure in two independent ways at
 this order, and both are applied here: the moment is depleted by the bosons of
@@ -651,13 +671,13 @@ including its counterterm, as returned by [`hartree_fock_correction`](@ref) or
 concatenated. The result has the same shape as [`dispersion`](@ref), to which it
 is to be added.
 
-Whereas the `dispersion` of [`to_hartree_fock_corrected_vacuum`](@ref)
-rediagonalizes the corrected Hamiltonian, this function evaluates the correction
-to first order only. The two differ at relative order ``1/s²``, but only the
-latter can be combined with [`cubic_self_energy`](@ref), which is likewise a
-first-order energy shift, and only the latter keeps a Goldstone mode gapless:
-rediagonalization gaps it by order ``\\sqrt{1/s}``. The cancellation is exact
-when `terms2` and [`cubic_self_energy`](@ref) use the same integration `grid`.
+Whereas the `dispersion` of [`to_one_step_vacuum`](@ref) rediagonalizes the
+corrected Hamiltonian, this function evaluates the correction to first order
+only. The two differ at second order. Only the first-order shift combines
+consistently with [`cubic_self_energy`](@ref), which is likewise a first-order
+energy shift, and with cubic vertices only it keeps a Goldstone mode gapless;
+see [`to_one_step_vacuum`](@ref). The cancellation is exact when `terms2` and
+[`cubic_self_energy`](@ref) use the same integration `grid`.
 """
 function static_self_energy(swt::SpinWaveTheory, qpts, terms2)
     L = nbands(swt)
@@ -675,6 +695,47 @@ function static_self_energy(swt::SpinWaveTheory, qpts, terms2)
     return reshape(ret, L, size(qpts.qs)...)
 end
 
+"""
+    dressed_poles_static(swt::SpinWaveTheory, qpts; tol=0.01, grid=nothing)
+
+Magnon energies at strict one-loop order, for a structure without cubic
+vertices, e.g. collinear order in `:dipole` mode. When it applies, this function
+is equivalent to the ``η → 0`` limit of [`dressed_poles_on_shell`](@ref), but
+can be much faster. Returns `(; disp, widths)` with widths that are identically
+zero.
+
+Bands do not mix, except within exactly degenerate subspaces, where the shifts
+are the eigenvalues of the self-energy, as degenerate perturbation theory
+requires. Near an accidental crossing of bands that couple, the result is
+unreliable. For an improved result, consider `dispersion` of
+[`to_one_step_vacuum`](@ref), which rediagonalizes the corrected Hamiltonian.
+
+Integration over the Brillouin zone is by adaptive cubature to the relative
+tolerance `tol`, or on a uniform `grid` if specified. In a fit, a fixed `grid`
+keeps the result smooth in the model parameters, whereas adaptive cubature can
+jump at the scale of `tol` as its subdivision of the zone changes.
+"""
+function dressed_poles_static(swt::SpinWaveTheory, qpts; tol=0.01, grid=nothing)
+    check_corrections_supported(swt)
+    cubic_vertex_vanishes(swt, cubic_monomials(swt)) ||
+        error("Cubic vertices are present; use `dressed_poles_on_shell` instead")
+    qpts = convert(AbstractQPoints, qpts)
+    L = nbands(swt)
+    terms2 = [hartree_fock_correction(swt; tol, grid).terms2; anisotropy_correction(swt).terms2]
+    table = static_table(swt, terms2)
+    ws = BogoliubovWorkspace(L)
+    H = zeros(ComplexF64, 2L, 2L)
+    disp = stack(qpts.qs) do q
+        k = to_supercell_rlu(swt.sys, q)
+        ε = excitations_supercell!(ws, H, swt, k)
+        M = Diagonal(abs.(ε)) + static_self_energy_matrix(table, k, ws.T)
+        U = degenerate_rotation(ε, M)
+        real(diag(U' * M * U))[1:L]
+    end
+    shape = (L, size(qpts.qs)...)
+    return (; disp=reshape(disp, shape), widths=zeros(shape))
+end
+
 # The static correction `terms2` together with the counterterm of the vacuum,
 # which subtracts its correction, compiled for evaluation at many wavevectors
 static_table(swt::SpinWaveTheory, terms2) =
@@ -686,45 +747,4 @@ function static_self_energy_matrix(table::QuadraticTable, q_supercell, T)
     δH = zeros(ComplexF64, size(T))
     accum_table!(δH, table, q_supercell)
     return T' * δH * T
-end
-
-"""
-    corrected_dispersion_static(swt::SpinWaveTheory, qpts; tol=0.01, grid=nothing)
-
-Corrected magnon energies, with the same shape as [`dispersion`](@ref), for a
-structure without cubic vertices. Each band is shifted at strict order ``1/s``
-by the static self-energy: the mean field of [`hartree_fock_correction`](@ref)
-and the [`anisotropy_correction`](@ref).
-
-Bands do not mix, except within exactly degenerate subspaces, where the shifts
-are the eigenvalues of the self-energy, as degenerate perturbation theory
-requires. Near an accidental crossing of bands that couple, the result is
-unreliable.
-
-Integration over the Brillouin zone is by adaptive cubature to the relative
-tolerance `tol`, or on a uniform `grid` if specified. In a fit, a fixed `grid`
-keeps the result smooth in the model parameters, whereas adaptive cubature can
-jump at the scale of `tol` as its subdivision of the zone changes.
-
-If the cubic vertices do not vanish, e.g. for noncollinear order in `:dipole`
-mode, use the slower but more general [`corrected_dispersion`](@ref).
-"""
-function corrected_dispersion_static(swt::SpinWaveTheory, qpts; tol=0.01, grid=nothing)
-    check_corrections_supported(swt)
-    cubic_vertex_vanishes(swt, cubic_monomials(swt)) ||
-        error("Cubic vertices are present; use `corrected_dispersion` instead")
-    qpts = convert(AbstractQPoints, qpts)
-    L = nbands(swt)
-    terms2 = [hartree_fock_correction(swt; tol, grid).terms2; anisotropy_correction(swt).terms2]
-    table = static_table(swt, terms2)
-    ws = BogoliubovWorkspace(L)
-    H = zeros(ComplexF64, 2L, 2L)
-    ret = stack(qpts.qs) do q
-        k = to_supercell_rlu(swt.sys, q)
-        ε = excitations_supercell!(ws, H, swt, k)
-        M = Diagonal(abs.(ε)) + static_self_energy_matrix(table, k, ws.T)
-        U = degenerate_rotation(ε, M)
-        real(diag(U' * M * U))[1:L]
-    end
-    return reshape(ret, L, size(qpts.qs)...)
 end

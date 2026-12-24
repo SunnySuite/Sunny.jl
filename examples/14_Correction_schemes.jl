@@ -1,10 +1,10 @@
 # # 14. Comparing one-loop correction schemes
 #
 # This tutorial compares the one-loop correction schemes of
-# `Sunny.corrected_intensities` (experimental). The context is a square-lattice
-# antiferromagnet in a strong field, where interactions split the magnon band.
-# This study was inspired by [W. T. Fuhrman, M. Mourigal, M. E. Zhitomirsky, and
-# A. L. Chernyshev, Phys. Rev. B **85**, 184405
+# `corrected_intensities`. The context is a square-lattice antiferromagnet in a
+# strong field, where interactions split the magnon band. This study can be
+# viewed as a 2D restriction of work by [W. T. Fuhrman, M. Mourigal, M. E.
+# Zhitomirsky, and A. L. Chernyshev, Phys. Rev. B **85**, 184405
 # (2012)](https://doi.org/10.1103/PhysRevB.85.184405).
 
 using Sunny, GLMakie, LinearAlgebra
@@ -33,28 +33,28 @@ plot_spins(sys; ndims=2)
 # suggests that the perturbative expansion is well controlled.
 
 swt = SpinWaveTheory(sys; measure=ssf_trace(sys))
-Sunny.boson_density(swt)
+boson_density(swt)
 
 # Calculate and plot the usual linear spin wave theory dispersion. The dashed
-# lines show `Sunny.corrected_dispersion` with its on-shell (strict ``1/s``)
-# correction. The relative smallness of corrections further supports the
-# validity of perturbation theory. Note, however, that on-shell corrections do
-# not capture the relevant physics for this model.
+# lines show `dressed_poles_on_shell`, the strict one-loop correction. The
+# relative smallness of corrections further supports the validity of
+# perturbation theory. Note, however, that on-shell corrections do not capture
+# the relevant physics for this model.
 
 qpts = [[0, 1/2, 0], [0, 0, 0], [1/2, 1/2, 0], [1/2, 0, 0]]
 path = q_space_path(cryst, qpts, 400; labels=["X′", "Γ", "M", "X"])
 res0 = intensities_bands(swt, path)
 
 η = 0.02 * B
-disp = Sunny.corrected_dispersion(swt, path, :one_loop_on_shell; η, threaded=true, verbose=true)
+poles = dressed_poles_on_shell(swt, path; η, threaded=true, verbose=true)
 
 fig = Figure(size=(600, 400))
 ax = plot_intensities!(fig[1, 1], res0; title="LSWT with on-shell 1/s correction")
-series!(ax, disp; solid_color=:blue, linestyle=:dash)
+series!(ax, poles.disp; solid_color=:blue, linestyle=:dash)
 fig
 
 # To capture the physical splitting of the magnon band, it is necessary to
-# calculate `Sunny.corrected_intensities` with an off-shell resummation scheme.
+# calculate `corrected_intensities` with an off-shell resummation scheme.
 # Sunny's `:one_loop` is the recommended default. It applies the Dyson equation
 # to the complete self-energy at one-loop order, including anomalous terms.
 #
@@ -66,8 +66,8 @@ fig
 energies = 0:(η/2):1.5B
 function plot_schemes(swt; Δ=0)
     res0 = intensities_bands(swt, path)
-    res1 = Sunny.corrected_intensities(swt, path, :one_loop; energies, η, threaded=true, verbose=true)
-    res2 = Sunny.corrected_intensities(swt, path, :one_loop_projected; energies, η, threaded=true, verbose=true)
+    res1 = corrected_intensities(swt, path, :one_loop; energies, η, threaded=true, verbose=true)
+    res2 = corrected_intensities(swt, path, :one_loop_projected; energies, η, threaded=true, verbose=true)
     fig = Figure(size=(600, 600))
     ax = plot_intensities!(fig[1, 1], res1; colormap=:magma, colorrange=(0, 0.5), title=":one_loop, Δ=$Δ")
     series!(ax, res0.disp; solid_color=:cyan, linestyle=:dash)

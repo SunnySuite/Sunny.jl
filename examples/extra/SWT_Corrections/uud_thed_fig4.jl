@@ -44,10 +44,10 @@ for (row, (; Δ, energies, colorrange)) in enumerate(panels)
     set_param!(sys, :Δ, Δ)
     measure = ssf_custom((q, ssf) -> real(ssf[3, 3]), sys; apply_g=false)
     swt = SpinWaveTheory(sys; measure)
-    swt_hf = Sunny.to_hartree_fock_corrected_vacuum(swt)
+    swt_hf = to_one_step_vacuum(swt)
     for (col, scheme) in enumerate((:one_loop, :two_magnon_ladder))
-        res = Sunny.corrected_intensities(swt_hf, path, scheme; energies, η,
-                                          kernel, threaded=true, verbose=true)
+        res = corrected_intensities(swt_hf, path, scheme; energies, η, kernel,
+                                    threaded=true, verbose=true)
         plot_intensities!(fig[row, col], res; colormap=:viridis, colorrange,
                           title="Sᶻᶻ, Δ = $Δ, scheme = :$scheme")
     end

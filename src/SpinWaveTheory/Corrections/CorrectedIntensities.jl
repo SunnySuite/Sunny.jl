@@ -96,8 +96,9 @@
 # Goldstone modes [3, Sec. IV.C]; a corrected vacuum does so with a counterterm.
 
 """
-    corrected_intensities(swt::SpinWaveTheory, qpts, scheme; energies, η, kernel=nothing, kT=0,
-                          grid=auto_grid(swt, η), mark_breakdown=true, threaded=false, verbose=false)
+    corrected_intensities(swt::SpinWaveTheory, qpts, scheme; energies, η, kernel=nothing,
+                          kT=0, grid=auto_loop_grid(swt, η), mark_breakdown=true,
+                          threaded=false, verbose=false)
 
 Dynamical spin structure factor with corrections beyond the linear spin wave
 level. The type of approximation depends on `scheme`:
@@ -122,8 +123,8 @@ Keyword arguments are as in [`intensities`](@ref), but an intrinsic broadening
 `η` is required and `kT` must currently remain zero. The parameter `η` also acts
 as a regulator for loop integrals over the Brillouin zone. These integrals are
 evaluated by discrete summation over uniform `grid` dimensions `(n1, n2, n3)`.
-The [`auto_grid`](@ref) default steps two-magnon energies by about `η` between
-neighboring points, so the cost grows as ``η^{-D}`` for ``D`` dispersing
+The [`auto_loop_grid`](@ref) default steps two-magnon energies by about `η`
+between neighboring points, so the cost grows as ``η^{-D}`` for ``D`` dispersing
 dimensions.
 
 Where corrections are large, the resummed propagator can become unstable,
@@ -131,12 +132,6 @@ signaling that perturbation theory has broken down at that wavevector. This is
 most common in low dimensions near a Goldstone wavevector. If Sunny detects an
 unstable wavevector, it sets some of its low-energy pixels to `NaN`; use
 `mark_breakdown=false` to keep the raw data.
-
-The bosons are expanded about the vacuum of `swt`, by default the harmonic
-vacuum of LSWT; see [`to_hartree_fock_corrected_vacuum`](@ref). Its correction
-to the quadratic Hamiltonian, including any [`GoldstonePin`](@ref), is
-subtracted as a counterterm; for the spectrum of the corrected quadratic
-Hamiltonian itself, use [`intensities`](@ref).
 
 Set `verbose=true` to print a progress bar and diagnostics.
 
@@ -152,8 +147,8 @@ Set `verbose=true` to print a progress bar and diagnostics.
     intensity is positive wherever the resummed propagator is stable.
 
     The two alternative one-loop schemes are included for historical compatibility
-    with Ref. [3]. They agree with `:one_loop` on magnon energies and widths through
-    order ``1/s``, but drop the anomalous self-energy [4, 5], which changes how
+    with Ref. [3]. They agree with `:one_loop` on magnon energies and widths at
+    one-loop order, but drop the anomalous self-energy [4, 5], which changes how
     higher orders are resummed. This choice ensures stability of the dressed poles,
     but also hides any breakdown of perturbation theory. Dropping the anomalous
     block also violates the Ward identities: near a soft mode, where the anomalous
@@ -172,7 +167,7 @@ Set `verbose=true` to print a progress bar and diagnostics.
     of total spin.
 
     `:one_loop_on_shell` keeps only the first-order shift and width of each pole,
-    ``ε̃ - iΓ = ε + Σ(ε)`` [3, Eq. (35)], at strict order ``1/s``. This gives a
+    ``ε̃ - iΓ = ε + Σ(ε)`` [3, Eq. (35)], at strict one-loop order. This gives a
     clean dispersion and decay rate for each band, but no off-shell structure: the
     residues of the poles are not corrected, and each line is Lorentzian, even where
     decay makes the true line shape strongly asymmetric. Peak energies are singular
@@ -216,8 +211,9 @@ Set `verbose=true` to print a progress bar and diagnostics.
    quantum magnets_, npj Quantum Mater. **11**, 75
    (2026)](https://doi.org/10.1038/s41535-026-00873-9).
 """
-function corrected_intensities(swt::SpinWaveTheory, qpts, scheme; energies, η, kernel=nothing, kT=0,
-                               grid=auto_grid(swt, η), mark_breakdown=true, threaded=false, verbose=false)
+function corrected_intensities(swt::SpinWaveTheory, qpts, scheme; energies, η, kernel=nothing,
+                               kT=0, grid=auto_loop_grid(swt, η), mark_breakdown=true,
+                               threaded=false, verbose=false)
     num_observables(swt.measure) == 0 && error("No observables! Construct SpinWaveTheory with a `measure` argument.")
     iszero(kT) || error("Corrected intensities at kT > 0 are not yet supported.")
     (; cryst, qpts, energies, transverse, cross, direct, breakdown) =
@@ -242,7 +238,8 @@ end
 # then `specfunc`, the particle block of the magnon spectral matrix (G† -
 # G)/2πi.
 function corrected_channels(swt::SpinWaveTheory, qpts, scheme; energies, η,
-                            grid=auto_grid(swt, η), threaded=false, verbose=false, spectral=false)
+                            grid=auto_loop_grid(swt, η), threaded=false,
+                            verbose=false, spectral=false)
     scheme in (:one_loop, :two_magnon_ladder, :one_loop_projected, :one_loop_on_shell) ||
         error("Unknown scheme :$scheme; use :one_loop, :two_magnon_ladder, :one_loop_projected or :one_loop_on_shell.")
 
@@ -377,7 +374,7 @@ function corrected_channels(swt::SpinWaveTheory, qpts, scheme; energies, η,
     if verbose
         println("""
             corrected_intensities
-              loop grid       $(join(ol.loop_grid, "×")) = $(prod(ol.loop_grid)) points""")
+              loop grid       $(join(ol.grid, "×")) = $(prod(ol.grid)) points""")
     end
 
     desc = verbose ? "  wavevectors     " : nothing
