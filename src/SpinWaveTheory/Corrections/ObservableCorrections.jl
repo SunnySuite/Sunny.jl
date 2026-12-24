@@ -65,11 +65,18 @@
 # the mean field of H₄ on the two lines of the pair; a four-magnon admixture,
 # from H₄ coupling the pair to two further magnons; and in a canted state the
 # second order of H₃ and the tilt of the pair amplitude, one displaced leg of
-# the three-boson words. The part kept here costs nothing and reduces the error.
-# For 𝒪₂² on a collinear Néel dimer, as in the sum-rule test of the derivation
-# tier, the first correction is -0.093, -0.035 and -0.016 of the leading weight
-# at s = 2, 4 and 8, of which this gives -0.140, -0.056 and -0.025, leaving an
-# error of about +0.08/s.
+# the three-boson words. For 𝒪₂² on a collinear Néel dimer, as in the sum-rule
+# test of the derivation tier, the first correction is -0.093, -0.035 and -0.016
+# of the leading weight at s = 2, 4 and 8, of which this gives -0.140, -0.056
+# and -0.025, leaving an error of about +0.08/s.
+#
+# It is kept, though incomplete, for multipole observables such as those of
+# RIXS. Where an observable creates no single magnon, this is the only O(1/s)
+# correction to its weight that is computed; without it that correction would be
+# exactly zero, and with it the error above falls by about 40%. It costs one
+# contraction per word. Completing the order is deferred: a RIXS observable
+# generally mixes channels, so that its pure pair part is already one order
+# down.
 function observable_pair_corrections(swt::SpinWaveTheory, g)
     return [wick_reduce(observable_monomials(swt, μ, i, Val{4}()), g, nothing, Val{2}())
             for μ in 1:num_observables(swt.measure), i in 1:nsites(swt.sys)]

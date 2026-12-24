@@ -40,12 +40,10 @@
 # anisotropic interactions and readouts.
 #
 #     Vacuum       to_one_step_vacuum, to_self_consistent_vacuum
-#     Spectra      corrected_intensities, dressed_poles_on_shell,
-#                  dressed_poles_static
+#     Spectra      corrected_intensities, dressed_poles_on_shell
 #     Statics      corrected_energy_per_site, variational_energy_per_site,
 #                  boson_density, corrected_magnetic_moments
-#     Internals    StaticExpansion, OneLoop, SelfEnergy, corrected_channels,
-#                  static_self_energy, cubic_self_energy
+#     Internals    StaticExpansion, OneLoop, SelfEnergy, corrected_channels
 
 # Errors unless `swt` describes a model for which the corrections in this
 # directory are implemented

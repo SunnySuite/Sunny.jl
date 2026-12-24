@@ -91,7 +91,8 @@ end
 # The same labels with new values, e.g. a damped self-consistent update.
 Contractions(g::Contractions, values) = Contractions(g.L, g.index, values, g.noise)
 
-# Contractions in the vacuum at the labels `keys`, by default all of them. In
+# Contractions in the vacuum at the labels `keys`, by default all of them; the
+# self-consistent loop passes them to keep a fixed set of components. In
 # momentum space,
 #
 #     ⟨x_𝐪[a] x_{-𝐪}[a′]⟩ = Σ_{n ≤ L} T_𝐪[a,n] conj(T_𝐪[ā′,n]),
@@ -99,11 +100,9 @@ Contractions(g::Contractions, values) = Contractions(g.L, g.index, values, g.noi
 # where the identity x_{-𝐪}[ā′] = x_𝐪[a′]† avoids a second diagonalization at
 # -𝐪 (see the phase convention in Corrections.jl). Averaging over the zone with
 # the phase exp(-2πi 𝐪⋅Δ) gives the real-space result. All labels share one
-# quadrature `quad`, a single pass over the zone. Adaptive cubature converges
-# the norm of all of them together, so a caller that needs only a few passes
-# just those. On the loop grid of the cubic self-energy, these averages satisfy
-# the Ward identity against that integrand point by point; see
-# `to_self_consistent_vacuum`.
+# quadrature `quad`, a single pass over the zone. On the loop grid of the cubic
+# self-energy, these averages satisfy the Ward identity against that integrand
+# point by point; see `to_self_consistent_vacuum`.
 function contractions(swt::SpinWaveTheory, quad; keys=contraction_keys(swt))
     L = nbands(swt)
     index = Dict(k => n for (n, k) in enumerate(keys))

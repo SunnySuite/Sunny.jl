@@ -42,7 +42,6 @@ dispersion
 dmvec
 domain_average
 dressed_poles_on_shell
-dressed_poles_static
 eachsite
 enable_dipole_dipole!
 energy

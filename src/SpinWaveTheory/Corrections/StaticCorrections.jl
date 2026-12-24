@@ -119,10 +119,9 @@ together with the constant that an onsite coupling generates as a quantum
 operator. The last of these vanishes identically in `:dipole` mode, where the
 renormalized Stevens coefficients already make the classical energy exact.
 
-If `swt` is constructed to have another vacuum, the quadratic part is evaluated
-in that vacuum, less its correction as a counterterm, which is ``⟨H_2⟩`` in that
-vacuum. Since the harmonic vacuum minimizes ``⟨H_2⟩``, the result differs from
-the harmonic one only at second order in the correction.
+If `swt` is constructed to have another vacuum, the correction is ``⟨H_2⟩`` in
+that vacuum. Since the harmonic vacuum minimizes ``⟨H_2⟩``, the result differs
+from the harmonic one only at second order in the correction.
 
 Not included are the energy shifts of the tadpole and of the mean field of the
 four-boson term, which appear at higher order in perturbation theory.
@@ -132,19 +131,12 @@ tolerance `tol`, or on a uniform `grid` if specified.
 """
 function corrected_energy_per_site(swt::SpinWaveTheory; tol=0.01, grid=nothing)
     check_corrections_supported(swt)
-    grid = static_quadrature(swt, grid; tol)
-    # ⟨H₂⟩ in the vacuum of `swt` is the zero-point energy of its quadratic
-    # Hamiltonian, which includes the vacuum's correction, less ⟨correction⟩ as
-    # a counterterm. Being stationary about the harmonic vacuum, it differs from
-    # the harmonic result only at second order in the correction. The
-    # sub-leading constant is the correction that an onsite coupling makes to
-    # the classical energy as a quantum operator; see
+    # The sub-leading constant is the correction that an onsite coupling makes
+    # to the classical energy as a quantum operator; see
     # `lswt_correction_monomials`.
-    (; correction) = swt.vacuum
-    keys = unique(contraction_keys(correction, nbands(swt)))
-    δE = isempty(correction) ? 0.0 : wick_expectation(correction, contractions(swt, grid; keys), nothing)
     E0 = sum(t -> t.c, lswt_correction_monomials(swt, Val{0}()); init=0.0im)
-    return swt.classical_energy + zero_point_energy(swt, grid) + real(E0 - δE) / nsites(uncontracted_system(swt.sys))
+    Nsites = nsites(uncontracted_system(swt.sys))
+    return swt.classical_energy + quadratic_energy(swt, static_quadrature(swt, grid; tol)) + real(E0) / Nsites
 end
 
 """
@@ -166,23 +158,28 @@ function variational_energy_per_site(swt::SpinWaveTheory; tol=0.01, grid=nothing
     return first(variational_energy(swt.sys, swt.vacuum.frames, g))
 end
 
-# Zero-point energy per site of the vacuum, averaged over the magnetic Brillouin
-# zone, less the normal-ordering constant: the zone average of the trace of the
-# (1,1)-block of its quadratic Hamiltonian. This trace is q-dependent wherever a
-# bond joins a site to its own periodic image, e.g. a ferromagnet, so it cannot
-# be taken at q = 0.
-function zero_point_energy(swt::SpinWaveTheory, grid)
+# ⟨H₂⟩ per site in the vacuum of `swt`, for the bare quadratic Hamiltonian of
+# LSWT, averaged over the magnetic Brillouin zone. With correlations ⟨x x†⟩ =
+# UU† from `vacuum_modes!`, it is the zone average of (tr(H UU†) - tr A)/2, with
+# A the (1,1)-block of H. About the harmonic vacuum the first trace is the sum of
+# the magnon energies, so that this is the zero-point energy less the
+# normal-ordering constant. The trace of A is q-dependent wherever a bond joins
+# a site to its own periodic image, e.g. a ferromagnet, so it cannot be taken at
+# q = 0. Unlike the zero-point energy, this holds for an indefinite vacuum too.
+function quadratic_energy(swt::SpinWaveTheory, grid)
     # Normalize per physical site
     Nsites = nsites(uncontracted_system(swt.sys))
     L = nbands(swt)
-    H = zeros(ComplexF64, 2L, 2L)
+    (H, Hb) = (zeros(ComplexF64, 2L, 2L), zeros(ComplexF64, 2L, 2L))
     ws = BogoliubovWorkspace(L)
     E₀ = spectral_scale(swt)
     return E₀ * bz_average(grid) do q_supercell
-        hamiltonian_matrix!(H, swt, q_supercell)
-        trA = real(tr(view(H, 1:L, 1:L)))
-        ωs = bogoliubov!(ws, H)
-        return (sum(view(ωs, 1:L)) - trA) / (2Nsites * E₀)
+        U = vacuum_modes!(ws, H, swt, q_supercell)
+        Hb .= 0
+        accum_table!(Hb, swt.bare_table, q_supercell)
+        isnothing(swt.ewald) || accum_ewald!(Hb, swt.ewald, q_supercell)
+        trA = real(tr(view(Hb, 1:L, 1:L)))
+        return (real(dot(U, Hb * U)) - trA) / (2Nsites * E₀)
     end
 end
 
@@ -211,12 +208,15 @@ tolerance `tol`, or on a uniform `grid` if specified.
 function boson_density(swt::SpinWaveTheory; tol=0.01, grid=nothing)
     L = nbands(swt)
     nf = nflavors(swt)
-    # Only the densities, to which adaptive cubature then converges
-    keys = [first(correlation_key(L+a, a, zero(Vec3), L)) for a in 1:L]
-    g = contractions(swt, static_quadrature(swt, grid; tol); keys)
+    H = zeros(ComplexF64, 2L, 2L)
+    ws = BogoliubovWorkspace(L)
     # Bosons are laid out as (flavor, atom) with flavor fastest, so each site
-    # owns a contiguous run of `nf` flavors.
-    return [real(sum(a -> g(L+a, a, zero(Vec3)), (i-1)*nf .+ (1:nf))) for i in 1:div(L, nf)]
+    # owns a contiguous run of `nf` flavors. With ⟨x x†⟩ = UU†, the density of
+    # boson a is ⟨b†_a b_a⟩ = (UU†)[L+a, L+a].
+    return bz_average(static_quadrature(swt, grid; tol)) do q_supercell
+        U = vacuum_modes!(ws, H, swt, q_supercell)
+        [sum(abs2, view(U, L .+ (i-1)*nf .+ (1:nf), :)) for i in 1:div(L, nf)]
+    end
 end
 
 """
@@ -279,67 +279,6 @@ function corrected_magnetic_moments(swt::SpinWaveTheory; tol=0.01, grid=nothing)
         return -sys.gs[i] * S
     end
     return reshape(μs, size(sys.dipoles))
-end
-
-# Band-resolved energy shift, shaped like `dispersion`, of a correction `terms2`
-# to the quadratic Hamiltonian, e.g. that of `StaticExpansion`, at first order
-# in the quasi-particles of the vacuum and including its counterterm. Unlike the
-# `dispersion` of a modified vacuum, which rediagonalizes, only this first-order
-# shift combines consistently with `cubic_self_energy`, and the two cancel at a
-# Goldstone mode when they share the integration grid.
-function static_self_energy(swt::SpinWaveTheory, qpts, terms2)
-    L = nbands(swt)
-    qpts = convert(AbstractQPoints, qpts)
-    H = zeros(ComplexF64, 2L, 2L)
-    ws = BogoliubovWorkspace(L)
-    table = static_table(swt, terms2)
-    ret = stack(qpts.qs) do q
-        q_supercell = to_supercell_rlu(swt.sys, q)
-        excitations_supercell!(ws, H, swt, q_supercell)
-        # Writing the quadratic form as (1/2) y† Σ y in the quasi-particle
-        # basis, the coefficient of α†_n α_n is the n-th diagonal element.
-        real.(diag(static_self_energy_matrix(table, q_supercell, ws.T)))[1:L]
-    end
-    return reshape(ret, L, size(qpts.qs)...)
-end
-
-"""
-    dressed_poles_static(swt::SpinWaveTheory, qpts; tol=0.01, grid=nothing)
-
-Magnon energies at strict one-loop order, for a structure without cubic
-vertices, e.g. collinear order in `:dipole` mode. When it applies, this function
-is equivalent to the ``η → 0`` limit of [`dressed_poles_on_shell`](@ref), but
-can be much faster. Returns `(; disp, widths)` with widths that are identically
-zero.
-
-Bands do not mix, except within exactly degenerate subspaces, where the shifts
-are the eigenvalues of the self-energy, as degenerate perturbation theory
-requires. Near an accidental crossing of bands that couple, the result is
-unreliable. For an improved result, consider `dispersion` of
-[`to_one_step_vacuum`](@ref), which rediagonalizes the corrected Hamiltonian.
-
-Integration over the Brillouin zone is by adaptive cubature to the relative
-tolerance `tol`, or on a uniform `grid` if specified. In a fit, a fixed `grid`
-keeps the result smooth in the model parameters, whereas adaptive cubature can
-jump at the scale of `tol` as its subdivision of the zone changes.
-"""
-function dressed_poles_static(swt::SpinWaveTheory, qpts; tol=0.01, grid=nothing)
-    st = StaticExpansion(swt; tol, grid)
-    isempty(st.terms3) || error("Cubic vertices are present; use `dressed_poles_on_shell` instead")
-    qpts = convert(AbstractQPoints, qpts)
-    L = nbands(swt)
-    table = static_table(swt, st.terms2)
-    ws = BogoliubovWorkspace(L)
-    H = zeros(ComplexF64, 2L, 2L)
-    disp = stack(qpts.qs) do q
-        k = to_supercell_rlu(swt.sys, q)
-        ε = excitations_supercell!(ws, H, swt, k)
-        M = Diagonal(abs.(ε)) + static_self_energy_matrix(table, k, ws.T)
-        U = degenerate_rotation(ε, M)
-        real(diag(U' * M * U))[1:L]
-    end
-    shape = (L, size(qpts.qs)...)
-    return (; disp=reshape(disp, shape), widths=zeros(shape))
 end
 
 # The static correction `terms2` together with the counterterm of the vacuum,

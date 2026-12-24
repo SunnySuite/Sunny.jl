@@ -527,7 +527,7 @@ end
     o = Sunny.Vec3(0, 0, 0)
     g = Sunny.contractions(swt, 1e-4)
     @test g(1, L+1, o) - g(L+1, 1, o) ≈ 1 atol=1e-10
-    @test maximum(abs, Sunny.cubic_self_energy(swt, [[0.3, 0.1, 0]]; η=0.01, grid=(6, 6, 1))) < 1e-12
+    @test Sunny.cubic_vertex_vanishes(swt, Sunny.cubic_monomials(swt))
     grid32 = (32, 32, 1)
     Zcs = map((Sunny.StaticExpansion(swt; grid=grid32).terms2,
                to_self_consistent_vacuum(swt; grid=grid32, scf_tol=1e-7).vacuum.correction)) do terms2
@@ -599,7 +599,7 @@ end
         grid = (1, 1, 1)
         st = Sunny.StaticExpansion(sw; grid)
         E2 = real(Sunny.wick_expectation(Sunny.lswt_correction_monomials(sw, Val{2}()), st.g, nothing)) / Sunny.nsites(sys)
-        @test variational_energy_per_site(sw; grid) ≈ corrected_energy_per_site(sw; grid) + st.E4 + E2 atol=1e-9
+        @test variational_energy_per_site(sw; grid) ≈ corrected_energy_per_site(sw; grid) + st.E4 + E2 atol=1e-12
     end
     # A ferromagnet against the field is an energy maximum. Its frequencies are
     # real, so every iterate has a vacuum, but the fixed point is indefinite.
@@ -628,13 +628,15 @@ end
         @test norm(dispersion(to_one_step_vacuum(swt; grid), qs) - disp) < 0.1 * shift
     end
     # A spin in the plane of an easy-plane anisotropy feels no classical field,
-    # but its zero-point energy is nonzero. A fully polarized ferromagnet has
-    # none, and adaptive cubature must still terminate.
+    # but its zero-point energy is nonzero, exactly -1/8 here. Its mode is a
+    # Goldstone mode, which `regularization` gaps at order √regularization. A
+    # fully polarized ferromagnet has none, and adaptive cubature must still
+    # terminate.
     let sys = System(square_cryst, [1 => Moment(s=1, g=1)], :dipole)
         set_onsite_coupling!(sys, S -> 0.5*S[3]^2, 1)
         polarize_spins!(sys, [1, 0, 0])
         swt = SpinWaveTheory(sys; measure=nothing)
-        @test corrected_energy_per_site(swt) - swt.classical_energy ≈ -0.124965 atol=1e-6
+        @test corrected_energy_per_site(swt) - swt.classical_energy ≈ -1/8 atol=2e-5
     end
     let sys = System(square_cryst, [1 => Moment(s=1, g=1)], :dipole)
         set_exchange!(sys, -1.0, Bond(1, 1, [1, 0, 0]))
@@ -653,6 +655,10 @@ end
         @test_throws Sunny.InstabilityError dispersion(swtB, [[0.01, 0, 0]])
         stB = Sunny.StaticExpansion(swtB; grid=grid32)
         @test dispersion(Sunny.swt_with_vacuum(swt; correction=stB.terms2), [[0.3, 0.1, 0]]) ≈ Zcs[1] atol=1e-7
+        # Nor is ⟨H₂⟩, the ±B shifts cancelling between sublattices of equal
+        # density
+        δE(sw) = corrected_energy_per_site(sw) - sw.classical_energy
+        @test δE(swtB) ≈ δE(swt) atol=1e-8
         # The band ranges of `auto_loop_grid` come from the same modes, which
         # the shift leaves unchanged. A stronger field makes the coarse sampling
         # meet the instability.
@@ -710,12 +716,14 @@ end
             sys = canted_square(s, B; mode)
             swt = SpinWaveTheory(sys; measure=ssf_trace(sys; apply_g=false))
             st = Sunny.StaticExpansion(swt; tol)
+            poles = dressed_poles_on_shell(swt, qs; η=0.05, grid=(8, 8, 1))
             return (; ε = dispersion(swt, qs),
                       E = corrected_energy_per_site(swt; tol),
                       n = boson_density(swt; tol),
                       E4 = st.E4,
                       εc = dispersion(Sunny.swt_with_vacuum(swt; correction=st.terms2), qs),
-                      Σ = Sunny.cubic_self_energy(swt, qs; η=0.05, grid=(8, 8, 1)),
+                      λ = poles.disp,
+                      Γ = poles.widths,
                       I = corrected_intensities(swt, qs, :one_loop; energies=range(0, 3, 61), η=0.1,
                                                       grid=(26, 26, 1)).data)
         end
@@ -724,7 +732,7 @@ end
         end
         # Nontrivial: every quantity above is of order unity, and the
         # intensities in particular exercise the full Dyson resummation
-        @test rs[1].Σ[1] != 0 && maximum(abs, rs[1].I) > 1
+        @test maximum(rs[1].Γ) > 0 && maximum(abs, rs[1].I) > 1
     end
 
     # ---- Collinearity switches off less in mode :SUN ----
@@ -756,15 +764,13 @@ end
         # pure broadening artifact, falling off linearly with η.
         q = [[0.3, 0.1, 0]]
         @test dispersion(swt′, q)[:] ≈ [8, 8, 4.387482, 4.387482] atol=1e-5
-        Σs = map(((0.05, 24), (0.025, 48))) do (η, nk)
-            Sunny.cubic_self_energy(swt′, q; η, grid=(nk, nk, 1))[:]
+        Γs = map(((0.05, 24), (0.025, 48))) do (η, nk)
+            dressed_poles_on_shell(swt′, q; η, grid=(nk, nk, 1)).widths[:]
         end
         # Overdamped: the width exceeds a tenth of the energy, and is η-independent
-        @test all(Σ -> -imag(Σ[1]) > 0.8 * 0.05, Σs)
-        @test imag(Σs[1][1]) ≈ imag(Σs[2][1]) rtol=0.1
-        @test all(Σ -> -imag(Σ[3]) < 0.01, Σs)
-        # Im Σ ≤ 0 on shell: the decay channel damps
-        @test all(Σ -> all(<=(1e-12), imag.(Σ)), Σs)
+        @test all(Γ -> Γ[1] > 0.8 * 0.05, Γs)
+        @test Γs[1][1] ≈ Γs[2][1] rtol=0.1
+        @test all(Γ -> Γ[3] < 0.01, Γs)
     end
 
     # ---- Goldstone modes survive every correction ----
@@ -793,10 +799,12 @@ end
     @test_throws "must be positive" auto_loop_grid(swt, 0)
     @test_throws "must be positive" Sunny.OneLoop(swt; η=-0.1)
     @test_throws "Expected `grid` of form" boson_density(swt; grid=1e-3)
-    let grid = (8, 8, 1)
-        δ = Sunny.static_self_energy(swt, [[0, 0, 0]], Sunny.StaticExpansion(swt; grid).terms2)[2]
+    let grid = (8, 8, 1), η = 1e-8
+        # Bins far below η make the binning error negligible
+        se = Sunny.SelfEnergy(Sunny.OneLoop(swt, η, grid, 1e-3η, Sunny.StaticExpansion(swt; grid)), [0, 0, 0])
+        δ = real(se.Σstat[2, 2])
         @test δ > 1e3
-        @test abs(δ + real(Sunny.cubic_self_energy(swt, [[0, 0, 0]]; η=1e-8, grid)[2])) < 1e-8 * δ
+        @test abs(Sunny.on_shell_form(se).M[2, 2] - abs(se.ε[2])) < 1e-8 * δ
     end
     # The on-shell bands take the cancelling static part at real ω = 0, so a
     # soft band barely moves with η, even at ε ≈ η, where the regulator of
@@ -829,7 +837,8 @@ end
         ε = dispersion(sw, [[0, 0, 0]])[1]
         st = Sunny.StaticExpansion(sw; tol)
         mf = Sunny.wick_reduce(Sunny.quartic_monomials(sw), st.g, nothing, Val{2}())
-        resid(t2) = Sunny.static_self_energy(sw, [[0, 0, 0]], t2)[1] * ε
+        T = excitations(sw, [0, 0, 0])[2]
+        resid(t2) = real(Sunny.static_self_energy_matrix(Sunny.static_table(sw, t2), zero(Sunny.Vec3), T)[1, 1]) * ε
         @test abs(resid(st.terms2)) < 1e-7 < abs(resid(mf))
     end
 end
@@ -858,14 +867,13 @@ end
     # phases.
     st = Sunny.StaticExpansion(swt; tol=1e-3)
     @test norm(st.w) < 1e-5
-    δ = Sunny.static_self_energy(swt, q, st.terms2)[:]
-    Σs = map(nk -> Sunny.cubic_self_energy(swt, q; η=0.02, grid=(nk, nk, 1))[:], (24, 48))
+    poles = [dressed_poles_on_shell(swt, q; η, grid=(nk, nk, 1)) for (η, nk) in ((0.02, 24), (0.02, 48), (0.01, 48))]
 
     # The self-energy converges like 1/nk, so a Richardson step gives the O(1/s)
     # magnon energy at the M point. It falls 27% below the harmonic value, most
     # of that coming from the cubic self-energy rather than the mean-field
     # shift.
-    εs = [1 + δ[3] + real(Σ[3]) for Σ in Σs]
+    εs = [p.disp[3] for p in poles[1:2]]
     @test 2εs[2] - εs[1] ≈ 0.7316 atol=2e-3
 
     # Because the harmonic dispersion vanishes at Γ and K, the lower edge of the
@@ -876,9 +884,8 @@ end
     # maximum ~0.3 that the reference reports. The M-point magnon instead sits
     # on the boundary, and its apparent width is entirely the Lorentzian tail of
     # the regularization, falling off like η.
-    Σ = Sunny.cubic_self_energy(swt, q; η=0.01, grid=(48, 48, 1))[:]
-    @test imag(Σ[3]) ≈ imag(Σs[2][3]) / 2 rtol=0.01
-    @test imag(Σ[1]) / imag(Σs[2][1]) > 0.85
+    @test poles[3].widths[3] ≈ poles[2].widths[3] / 2 rtol=0.01
+    @test poles[3].widths[1] / poles[2].widths[1] > 0.85
 
     # Along Γ–M two folded bands are degenerate, and `bogoliubov!` picks an
     # arbitrary basis for them. Degenerate perturbation theory makes the
@@ -919,32 +926,28 @@ end
     # the negative-frequency poles
     @test 0.8 < minimum(vec(sum(transverse[pos, :]; dims=1)) * step(energies) ./ refs) < 0.95
 
-    # The public `SelfEnergy` is the propagator of `:one_loop`, whose spectral
-    # matrix it must reproduce
-    let z = energies[800] + im*η, Σ = Sunny.SelfEnergy(Sunny.OneLoop(swt2; η, grid), qs2[1])
-        Ĩ = Diagonal([ones(L); -ones(L)])
-        G = inv(z * Ĩ - Diagonal(abs.(Σ.ε)) - Σ(z))
-        c = Sunny.corrected_channels(swt2, qs2[1:1], :one_loop; energies=[real(z)], η, grid, spectral=true)
-        @test ((G' - G) / (2π*im))[1:L, 1:L] ≈ c.specfunc[:, :, 1, 1]
-    end
-
     # The reproduction schemes propagate the resolvent of a stable quadratic
     # model here, and assemble the magnon term and the continuum separately, so
     # both are positive. The magnon term of `:one_loop_projected` keeps the
     # amplitudes and metric, so it satisfies the commutator sum rule;
-    # `:one_loop_on_shell` keeps a unit-weight Lorentzian per pole.
+    # `:one_loop_on_shell` keeps a unit-weight Lorentzian per pole, whose
+    # intensity is that of its `bands`.
     for scheme in (:one_loop_projected, :one_loop_on_shell)
-        c = Sunny.corrected_channels(swt2, qs2, scheme; energies, η, grid, spectral=true)
+        c = Sunny.corrected_channels(swt2, qs2, scheme; energies, η, grid)
         @test all(≥(0), (c.transverse + c.cross + c.direct)[pos, :])
         if scheme == :one_loop_projected
             @test maximum(abs, vec(sum(c.transverse; dims=1)) * step(energies) - comms) < 2e-3 * maximum(refs)
         else
             # Every pole decays forward in time, by construction
             @test all(≥(0), c.bands.widths)
-            # The residual is the Lorentzian tails outside the window
-            nb = size(c.specfunc, 1)
-            weights = [real(tr(c.specfunc[:, :, iω, iq])) for iω in eachindex(energies), iq in eachindex(qs2)]
-            @test vec(sum(weights; dims=1)) * step(energies) ≈ fill(nb, length(qs2)) rtol=1e-2
+            # Each pole is a Lorentzian of half width Γ + η carrying the
+            # intensity of its band, and the hole poles at 𝐪 mirror the bands
+            # at -𝐪, so that the weight at ω > 0 is known in closed form. The
+            # residual is the tail beyond the window.
+            m = Sunny.corrected_channels(swt2, -qs2, scheme; energies=[0.0], η, grid).bands
+            above(b) = @. b.data * (1/2 + atan(b.disp / (b.widths + η)) / π)
+            @test vec(sum(c.transverse[pos, :]; dims=1)) * step(energies) ≈
+                  vec(sum(above(c.bands) - (m.data - above(m)); dims=1)) rtol=1e-3
         end
     end
 
@@ -989,8 +992,8 @@ end
                         SpinWaveTheory(sys3; measure=ssf_trace(sys3; apply_g=false))
                     end, (0.0, 0.9))
     qs3 = [[0.23, 0.11, 0], [0.37, 0.09, 0]]
-    Σ3 = Sunny.cubic_self_energy_matrix(swts[1], qs3[1], dispersion(swts[1], qs3[1:1])[1:1] .+ 0.05im;
-                                        η=0.05, grid=(6, 6, 1))[1:L, 1:L, 1]
+    se3 = Sunny.SelfEnergy(Sunny.OneLoop(swts[1]; η=0.05, grid=(6, 6, 1)), qs3[1])
+    Σ3 = (se3(se3.ε[1] + 0.05im) - se3.Σstat)[1:L, 1:L]
     @test maximum(abs, Σ3 - Diagonal(diag(Σ3))) > 0.2 * maximum(abs, diag(Σ3))
     energies = range(0.2, 2.0, 25)
     for scheme in (:one_loop, :two_magnon_ladder, :one_loop_projected, :one_loop_on_shell)
@@ -1069,17 +1072,17 @@ end
         @test vertex_scale(canted) > 1e-2
 
         # Without cubic vertices the on-shell poles are static shifts, with zero
-        # width, and reduce to those of the static path on the same grid, which
-        # refuses a canted structure. They are continuous as a field turns on
-        # the cubic vertices, differing at O(h²), and the decay widths of the
-        # canted structure are positive.
+        # width, and reduce to those with η=nothing on the same grid, which a
+        # canted structure refuses. They are continuous as a field turns on the
+        # cubic vertices, differing at O(h²), and the decay widths of the canted
+        # structure are positive.
         q = [[0.3, 0.2, 0]]
         p0 = dressed_poles_on_shell(swt, q; η=0.01, grid=(8, 8, 1))
         weak = SpinWaveTheory(square_afm(; field=[1e-3, 0, 0]); measure=nothing)
         p = dressed_poles_on_shell(weak, q; η=0.01, grid=(8, 8, 1))
         @test iszero(p0.widths)
-        @test dressed_poles_static(swt, q; grid=(8, 8, 1)).disp ≈ p0.disp rtol=1e-8
-        @test_throws "Cubic vertices" dressed_poles_static(canted, q)
+        @test dressed_poles_on_shell(swt, q; η=nothing, grid=(8, 8, 1)).disp ≈ p0.disp rtol=1e-8
+        @test_throws "Cubic vertices" dressed_poles_on_shell(canted, q; η=nothing)
         @test p.disp ≈ p0.disp atol=1e-7
         @test all(>(0), dressed_poles_on_shell(canted, q; η=0.01, grid=(8, 8, 1)).widths)
 

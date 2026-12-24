@@ -492,19 +492,22 @@ end
     # magnitude above this tolerance.
     ωs = [0.5 + 0.3im, -1.1 + 0.25im]
     Σed = cluster_self_energy(H2, H3, bop, T0, ε, 0.06, ωs)
-    Σm = Sunny.cubic_self_energy_matrix(swt, [0, 0, 0], ωs; η=1e-10, grid=(1, 1, 1))
-    @test collect(eachslice(Σm; dims=3)) ≈ Σed atol=3e-4
-    @test maximum(abs, Σm[:, :, 1] - Diagonal(diag(Σm[:, :, 1]))) > 0.2 * maximum(abs, diag(Σm[:, :, 1]))
+    # The cubic part of `SelfEnergy`, which is oriented to contract as w† G w,
+    # in the convention above
+    se = Sunny.SelfEnergy(Sunny.OneLoop(swt; η=1e-10, grid=(1, 1, 1)), [0, 0, 0])
+    Σcubic(z) = τ₃ * transpose(se(z) - se.Σstat)
+    Σm = Σcubic.(ωs)
+    @test Σm ≈ Σed atol=3e-4
+    @test maximum(abs, Σm[1] - Diagonal(diag(Σm[1]))) > 0.2 * maximum(abs, diag(Σm[1]))
 
     # Below the three-magnon threshold, unitarity requires τ₃Σ̂ to be Hermitian,
     # which is what makes the Dyson equation preserve spectral weight. The
     # broadening η is what breaks it, by an amount η ∂Σ/∂ω.
-    Σh = Sunny.cubic_self_energy_matrix(swt, [0, 0, 0], [0.5 + 1e-10im]; η=1e-10, grid=(1, 1, 1))[:, :, 1]
+    Σh = Σcubic(0.5 + 1e-10im)
     @test τ₃ * Σh ≈ (τ₃ * Σh)' atol=1e-9
 
     # Second-order perturbation theory in H₃, evaluated exactly in the truncated
-    # Fock space, against the on-shell `cubic_self_energy`, which takes no
-    # frequencies. The vacuum shift constrains the source channel alone, and
+    # Fock space, against the diagonal of the cubic part of `on_shell_form`. The vacuum shift constrains the source channel alone, and
     # the level shifts the diagonal of Σ̂ at the on-shell frequency. Three
     # magnons are created and destroyed in the former, and the unrestricted sum
     # over their bands supplies 3! orderings, cancelling one of the two factors
@@ -518,7 +521,7 @@ end
         return [E[1]; [ΔE[argmin(abs.(ΔE .- ε[n]))] for n in 1:L]]
     end
     shifts = ((levels(0.01) + levels(-0.01))/2 - levels(0)) / 0.01^2
-    Σ = Sunny.cubic_self_energy(swt, [[0, 0, 0]]; η=1e-10, grid=(1, 1, 1))
+    Σ = (diag(Sunny.on_shell_form(se).M - se.Σstat) - abs.(se.ε))[1:L]
     @test real(vec(Σ)) ≈ shifts[2:L+1] atol=1e-3
     @test maximum(abs, imag(Σ)) < 1e-8
     U3 = vertex(swt, terms3, ntuple(_ -> zero(Sunny.Vec3), 3))
@@ -585,7 +588,7 @@ end
     # the zeroth and first moments of the measure exactly, so those two moments
     # pin it without replicating the binning. The 12 block is the interference,
     # which no published calculation constrains.
-    ρ2m = Sunny.pair_measures(swt2m, terms3, qr2, Sunny.LoopGrid([zero(Sunny.Vec3)], [1.0], 1);
+    ρ2m = Sunny.pair_measures(swt2m, terms3, qr2, T0, Sunny.LoopGrid([zero(Sunny.Vec3)], [1.0], 1);
                               bin_width=1e-3, words2=words2m).decay
     rows = [1:L; 2L+1:2L+Nobs]
     bin(v) = [Sunny.bin_entry(v, n, n′) for n in rows, n′ in rows]
@@ -621,7 +624,7 @@ end
     # + K_dd, which exercises both channels, all 2L Nambu legs, and the relative
     # orientation of every block. Frequencies of both signs reach the decay and
     # source channels resonantly in turn.
-    (; decay, source) = Sunny.pair_measures(swt2m, terms3, qr2, Sunny.LoopGrid([zero(Sunny.Vec3)], [1.0], 1);
+    (; decay, source) = Sunny.pair_measures(swt2m, terms3, qr2, T0, Sunny.LoopGrid([zero(Sunny.Vec3)], [1.0], 1);
                                             bin_width=1e-4, words2=words2m)
     function χexact(λ, z)
         (Es, ψs) = eigen(Hermitian(Matrix(H2 + λ*H3)))
@@ -875,13 +878,15 @@ end
     @test ress[1][1] ≈ ress[2][1] atol=1e-8
     @test ress[1][2] ≈ ress[2][2] atol=1e-7
 
-    # `static_self_energy` is the term linear in the correction of the shift
+    # The static self-energy is the term linear in the correction of the shift
     # that `dispersion(swt_with_vacuum(swt; correction=terms2), q)` obtains by
     # rediagonalizing.
     scaled(λ) = [Sunny.BosonMonomial(λ*t.c, t.as, t.ns) for t in terms2]
     q = [[0.3, 0.1, 0]]
     δdisp = (dispersion(Sunny.swt_with_vacuum(swt; correction=scaled(1e-4)), q) - dispersion(Sunny.swt_with_vacuum(swt; correction=scaled(-1e-4)), q)) / 2e-4
-    @test δdisp ≈ Sunny.static_self_energy(swt, q, terms2) atol=1e-6
+    T = excitations(swt, q[1])[2]
+    δΣ = Sunny.static_self_energy_matrix(Sunny.static_table(swt, terms2), Sunny.to_supercell_rlu(swt.sys, q[1]), T)
+    @test vec(δdisp) ≈ real(diag(δΣ))[1:L] atol=1e-6
 end
 
 
@@ -901,7 +906,10 @@ end
     # dominates the integral. Nothing about this 𝐪 is singular, so grids on either side
     # of it must agree; a fixed half-step offset instead gave +1.07 - 0.23im for the
     # first band, wrong even in sign, and -2.82 for the second.
-    Σgrid = [Sunny.cubic_self_energy(swt, [[0, 1/4, 0]]; η=0.02, grid=(nk, nk, 1))[:] for nk in (24, 26)]
+    Σgrid = map((24, 26)) do nk
+        se = Sunny.SelfEnergy(Sunny.OneLoop(swt; η=0.02, grid=(nk, nk, 1)), [0, 1/4, 0])
+        (diag(Sunny.on_shell_form(se).M - se.Σstat) - abs.(se.ε))[1:L]
+    end
     @test all(Σ -> isapprox(Σ, [-0.655 - 0.086im, -0.996 - 0.040im, -0.996 - 0.040im]; atol=0.012), Σgrid)
 
     # Binning the measure in the pair energy is a choice of quadrature, so it
@@ -923,16 +931,17 @@ end
     ωs = range(-2, 2, 6) .+ im*0.06
     k = Sunny.to_supercell_rlu(sys, q[1])
     loopgrid = Sunny.LoopGrid((12, 12, 1), k)
+    T = excitations(swt, q[1])[2]
     τ₃ = Diagonal([ones(L); -ones(L)])
     Σloop = let Σ = zeros(ComplexF64, 2L, 2L, length(ωs))
-        Sunny.foreach_cubic_line(swt, terms3, k, loopgrid, 2L) do a, _b, w, u, x, _p, _T1, _T2
+        Sunny.foreach_cubic_line(swt, terms3, k, T, loopgrid, 2L) do a, _b, w, u, x, _p, _T1, _T2
             for m′ in 1:2L, m in 1:2L, iω in eachindex(ωs)
                 Σ[m, m′, iω] += (a > L ? -18w : 18w) * τ₃[m, m] * conj(u[m]) * u[m′] / (ωs[iω] - x)
             end
         end
         Σ ./ loopgrid.npts
     end
-    Σbin = let (; decay, source) = Sunny.pair_measures(swt, terms3, k, loopgrid; bin_width=0.06/16, words2=[])
+    Σbin = let (; decay, source) = Sunny.pair_measures(swt, terms3, k, T, loopgrid; bin_width=0.06/16, words2=[])
         K = Sunny.cauchy_transform((decay, source), ωs)
         stack(τ₃ * transpose(K[:, :, iω]) for iω in eachindex(ωs))
     end

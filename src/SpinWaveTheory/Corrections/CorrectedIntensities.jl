@@ -234,12 +234,9 @@ end
 # from the terms linear in K_md, and `direct` from the rest. Also returns
 # `disp`, the energies of the vacuum; `breakdown`, a mask over wavevectors at
 # which the resummed model is unstable; for `:one_loop_on_shell`, `bands`, the
-# energies, half widths and intensities of the poles; and if `spectral=true`
-# then `specfunc`, the particle block of the magnon spectral matrix (G† -
-# G)/2πi.
+# energies, half widths and intensities of the poles.
 function corrected_channels(swt::SpinWaveTheory, qpts, scheme; energies, η,
-                            grid=auto_loop_grid(swt, η), threaded=false,
-                            verbose=false, spectral=false)
+                            grid=auto_loop_grid(swt, η), threaded=false, verbose=false)
     scheme in (:one_loop, :two_magnon_ladder, :one_loop_projected, :one_loop_on_shell) ||
         error("Unknown scheme :$scheme; use :one_loop, :two_magnon_ladder, :one_loop_projected or :one_loop_on_shell.")
 
@@ -272,7 +269,6 @@ function corrected_channels(swt::SpinWaveTheory, qpts, scheme; energies, η,
     chans = (; transverse = zeros(ncomp, length(energies), length(qpts.qs)),
                cross = zeros(ncomp, length(energies), length(qpts.qs)),
                direct = zeros(ncomp, length(energies), length(qpts.qs)))
-    specfunc = spectral ? zeros(ComplexF64, L, L, length(energies), length(qpts.qs)) : nothing
     disp = zeros(L, length(qpts.qs))
     # On-shell decay rate of each band, for the `verbose` report
     linewidths = fill(NaN, L, length(qpts.qs))
@@ -305,6 +301,7 @@ function corrected_channels(swt::SpinWaveTheory, qpts, scheme; energies, η,
         view(disp, :, iq) .= view(ε, 1:L)
         E = Diagonal(abs.(ε))
         (; Σ, K, poles, stable) = dyson_model(se, scheme, zs)
+        breakdown[iq] = !stable
 
         # The real components tr(F_i C) at one energy, with C = (χ - χ†)/2πi
         function accum_channel!(accum, iω, χ)
@@ -318,31 +315,10 @@ function corrected_channels(swt::SpinWaveTheory, qpts, scheme; energies, η,
             Kz = view(K, :, :, iω)
             (Kmd, Kdm, Kdd) = (Kz[p, d], Kz[d, p], Kz[d, d])
             G = inv(zs[iω]*Ĩ - E - Σ - Kz[p, p])
+            # The routes through the bath complete the resolvent of the model
             accum_channel!(chans.transverse, iω, -w' * G * w)
-            # The routes through the bath complete the resolvent of the full
-            # model. The other schemes assemble only the magnon term and the
-            # bare continuum.
-            if scheme in (:one_loop, :two_magnon_ladder)
-                accum_channel!(chans.cross, iω, -(Kdm * G * w + w' * G * Kmd))
-                accum_channel!(chans.direct, iω, -(Kdd + Kdm * G * Kmd))
-            else
-                accum_channel!(chans.direct, iω, -Kdd)
-            end
-            isnothing(specfunc) || (view(specfunc, :, :, iω, iq) .= ((G' - G) / (2π*im))[1:L, 1:L])
-        end
-
-        # Stability of the static magnon matrix M, see the head of this file. An
-        # indefinite M need not have complex frequencies, so the inertia is
-        # checked rather than the frequencies. That is done in the boson basis,
-        # where M is congruent to T⁻†MT⁻¹: there the Goldstone zero mode stays
-        # at roundoff, whereas the 1/√ε columns of T near it amplify noise to a
-        # size set by `regularization`. The other schemes have no anomalous
-        # self-energy in their propagator, so their frequencies are always real.
-        if scheme in (:one_loop, :two_magnon_ladder)
-            M = E + Σ + dyson_model(se, scheme, [im*η]).K[p, p, 1]
-            H = Ĩ * se.T * Ĩ * ((M + M') / 2) * Ĩ * se.T' * Ĩ
-            λ = eigvals(Hermitian((H + H') / 2))
-            breakdown[iq] = !stable || first(λ) < -1e-6 * maximum(abs, λ)
+            accum_channel!(chans.cross, iω, -(Kdm * G * w + w' * G * Kmd))
+            accum_channel!(chans.direct, iω, -(Kdd + Kdm * G * Kmd))
         end
 
         if scheme == :one_loop_on_shell
@@ -399,13 +375,16 @@ function corrected_channels(swt::SpinWaveTheory, qpts, scheme; energies, η,
     T = eltype(swt.measure)
     chans = map(xs -> measure_values(T, xs), chans)
     isnothing(bands) || (bands = (; bands..., data=measure_values(T, bands.data)))
-    return (; cryst, qpts, energies, chans..., specfunc, disp, breakdown, bands)
+    return (; cryst, qpts, energies, chans..., disp, breakdown, bands)
 end
 
 # The quadratic model of magnons and bath that the `scheme` propagates, given
 # the one-loop self-energy `se`: a static Nambu matrix `Σ` and the bath
-# transform `K` at each of the frequencies `zs`. `:one_loop_on_shell` also
-# returns its `poles`. See the discussion at the head of this file.
+# transform `K` at each of the frequencies `zs`, and whether the model is
+# `stable`. `:one_loop_on_shell` also returns its `poles`. Only `:one_loop` and
+# `:two_magnon_ladder` keep the blocks K_md and K_dm that couple the magnons to
+# the continuum; the other schemes assemble only the magnon term and the bare
+# continuum. See the discussion at the head of this file.
 function dyson_model(se::SelfEnergy, scheme, zs)
     (; ε, η, Σstat, decay, source) = se
     L = length(ε) ÷ 2
@@ -413,23 +392,30 @@ function dyson_model(se::SelfEnergy, scheme, zs)
     if scheme == :two_magnon_ladder
         # The bath of `:one_loop` made interacting, with the counterterm δK0;
         # see `ladder_transform` and the head of this file
-        (; K, δK0, stable) = ladder_transform(se, zs)
-        return (; Σ=Σstat - δK0, K, poles=nothing, stable)
+        (; K, Kη, δK0, stable) = ladder_transform(se, zs)
+        Σ = Σstat - δK0
+        return (; Σ, K, poles=nothing, stable = stable && static_stable(se, Σ + Kη))
     end
 
-    Kdec = cauchy_transform((decay,), zs)
-    Ksrc = cauchy_transform((source,), zs)
-    scheme == :one_loop && return (; Σ=Σstat, K=Kdec+Ksrc, poles=nothing, stable=true)
+    (Kdec, Ksrc) = map(ρ -> cauchy_transform((ρ,), zs), (decay, source))
+    K = Kdec + Ksrc
+    if scheme == :one_loop
+        Kη = cauchy_transform((decay, source), [im*η])[p, p, 1]
+        return (; Σ=Σstat, K, poles=nothing, stable=static_stable(se, Σstat + Kη))
+    end
+    d = 2L+1:decay.dim
+    K[p, d, :] .= 0
+    K[d, p, :] .= 0
 
     if scheme == :one_loop_projected
         # The rotating-wave truncation, band by band, see the head of this file,
         # in the basis of `degenerate_rotation`. Each leg n keeps its resonant
         # channel, decay for a particle and source for a hole, and the other
         # channel frozen on shell at ε_n. Rotated back, the matrices commute
-        # with the harmonic energies.
+        # with the harmonic energies. Without an anomalous self-energy the
+        # frequencies are always real.
         R = degenerate_rotation(ε, on_shell_form(se).M)
         banded(A) = R * Diagonal([dot(R[:, n], A(n), R[:, n]) for n in p]) * R'
-        K = Kdec + Ksrc
         for iz in axes(K, 3)
             K[p, p, iz] = banded(n -> view(n ≤ L ? Kdec : Ksrc, p, p, iz))
         end
@@ -443,8 +429,21 @@ function dyson_model(se::SelfEnergy, scheme, zs)
     # diagonal self-energy, so that the magnons propagate as a sum of
     # unit-weight Lorentzians
     (; λ, Γ, U) = on_shell_poles(se)
-    K = Kdec + Ksrc
     Σ = U * Diagonal(λ - im * Γ .* [ones(L); -ones(L)]) * U' - Diagonal(abs.(ε))
     K[p, p, :] .= 0
     return (; Σ, K, poles=(; λ=λ[1:L], Γ=Γ[1:L], U=U[1:L, 1:L]), stable=true)
+end
+
+# Whether the static magnon matrix M = |ε| + `Σ0`, with Σ0 the self-energy at
+# iη, is positive semidefinite; see the head of this file. An indefinite M need
+# not have complex frequencies, so the inertia is checked rather than the
+# frequencies. That is done in the boson basis, where M is congruent to
+# T⁻†MT⁻¹: there the Goldstone zero mode stays at roundoff, whereas the 1/√ε
+# columns of T near it amplify noise to a size set by `regularization`.
+function static_stable(se::SelfEnergy, Σ0)
+    L = length(se.ε) ÷ 2
+    Ĩ = Diagonal([ones(L); -ones(L)])
+    M = hermitianpart(Diagonal(abs.(se.ε)) + Σ0)
+    λ = eigvals(hermitianpart(Ĩ * se.T * Ĩ * M * Ĩ * se.T' * Ĩ))
+    return first(λ) ≥ -1e-6 * maximum(abs, λ)
 end
