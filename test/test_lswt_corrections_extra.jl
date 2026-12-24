@@ -397,7 +397,6 @@ end
         @test maximum(abs, [t.c for t in Sunny.cubic_monomials(swt)]; init=0.0) < 1e-12
         @test isempty(Sunny.quartic_monomials(swt))
         # Exactly zero at any tolerance, there being no term left to integrate
-        @test iszero(Sunny.StaticExpansion(swt; tol=0.1).E4)
         @test iszero(boson_density(swt; tol=0.1))
 
         # Mode :dipole keeps one band, and RCS makes it the exact gap to the
@@ -612,7 +611,7 @@ end
             L = Sunny.nbands(swt)
             ol = Sunny.OneLoop(swt; η=1e-3, grid=(1, 1, 1))
             (; st) = ol
-            st = Sunny.StaticExpansion(st.g, scaled(st.terms3, ε), st.terms4, st.w, scaled(st.terms2, ε^2), st.E4, ε^2 * st.δc,
+            st = Sunny.StaticExpansion(st.g, scaled(st.terms3, ε), st.terms4, st.w, scaled(st.terms2, ε^2), ε^2 * st.δc,
                                        map(ts -> scaled(ts, ε^2), st.δpair))
             ol = Sunny.OneLoop(ol.swt, ol.η, ol.grid, ol.bin_width, st)
             se = Sunny.SelfEnergy(ol, [0, 0, 0])

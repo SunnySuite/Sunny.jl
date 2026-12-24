@@ -119,6 +119,9 @@ function contractions(swt::SpinWaveTheory, quad; keys=contraction_keys(swt))
     return Contractions(L, index, values, noise)
 end
 
+# The same by the quadrature of the static corrections; see `static_quadrature`
+contractions(swt::SpinWaveTheory; tol, grid) = contractions(swt, static_quadrature(swt, grid; tol))
+
 # Columns U of the quasi-particle annihilators of the vacuum at `q_supercell`,
 # normalized as U†ĨU = 1, which fix its correlations ⟨x x†⟩ = UU†. Normally
 # these are the particle columns of `bogoliubov!`. A quadratic Hamiltonian that

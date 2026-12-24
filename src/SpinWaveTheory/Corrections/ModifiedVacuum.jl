@@ -36,7 +36,7 @@ to correct. Consider instead [`to_self_consistent_vacuum`](@ref).
 """
 function to_one_step_vacuum(swt::SpinWaveTheory; tol=0.01, grid=nothing)
     check_corrections_supported(swt)
-    g = contractions(swt, static_quadrature(swt, grid; tol))
+    g = contractions(swt; tol, grid)
     return swt_with_vacuum(swt; correction=mean_field_correction(swt, quartic_monomials(swt), g), info=(; method=:hartree_fock))
 end
 

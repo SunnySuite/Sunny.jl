@@ -18,7 +18,6 @@
 #   terms2  the static correction to H₂: the mean field of H₄ and the
 #           sub-leading words, as in `mean_field_correction`, and H₃ with one
 #           leg displaced
-#   E4      ⟨H₄⟩ per site
 #   δc      the corrections to the amplitude of each observable to create one
 #           magnon, as the coefficients of its one-boson words, which
 #           `accum_observable_vectors!` takes with a trailing axis of one part
@@ -33,14 +32,13 @@ struct StaticExpansion
     terms4 :: Vector{BosonMonomial{4}}
     w      :: Vector{ComplexF64}
     terms2 :: Vector{BosonMonomial{2}}
-    E4     :: Float64
     δc     :: Matrix{ComplexF64}
     δpair  :: Matrix{Vector{BosonMonomial{2}}}
 end
 
 function StaticExpansion(swt::SpinWaveTheory; tol=0.01, grid=nothing)
     check_corrections_supported(swt)
-    g = contractions(swt, static_quadrature(swt, grid; tol))
+    g = contractions(swt; tol, grid)
     L = nbands(swt)
     terms3 = cubic_monomials(swt)
     cubic_vertex_vanishes(swt, terms3) && (terms3 = BosonMonomial{3}[])
@@ -84,11 +82,7 @@ function StaticExpansion(swt::SpinWaveTheory; tol=0.01, grid=nothing)
     @assert norm(w[L+1:2L] - conj(w[1:L])) < g.noise * max(norm(w), 1)
 
     terms2 = [mean_field_correction(swt, terms4, g); wick_reduce(terms3, nothing, w, Val{2}())]
-    # Real only for exact contractions; see `quadrature_noise`
-    E4 = wick_expectation(terms4, g, nothing; nfactors=2)
-    @assert abs(imag(E4)) < g.noise * max(abs(E4), 1)
-    E4 = real(E4) / nsites(uncontracted_system(swt.sys))
-    return StaticExpansion(g, terms3, terms4, w, terms2, E4, observable_corrections(swt, w, g), observable_pair_corrections(swt, g))
+    return StaticExpansion(g, terms3, terms4, w, terms2, observable_corrections(swt, w, g), observable_pair_corrections(swt, g))
 end
 
 # The one-loop correction to the amplitude for a magnon to be created by each
@@ -132,12 +126,16 @@ tolerance `tol`, or on a uniform `grid` if specified.
 """
 function corrected_energy_per_site(swt::SpinWaveTheory; tol=0.01, grid=nothing)
     check_corrections_supported(swt)
-    # The sub-leading constant is the correction that an onsite coupling makes
-    # to the classical energy as a quantum operator; see
-    # `lswt_correction_monomials`.
+    # ⟨H₂⟩ for the bare quadratic Hamiltonian of LSWT, whose monomials stand in
+    # operator order, so that the contractions supply the normal-ordering
+    # constant. About the harmonic vacuum this is the zero-point energy less
+    # that constant, but it holds for an indefinite vacuum too. The sub-leading
+    # constant is the correction that an onsite coupling makes to the classical
+    # energy as a quantum operator; see `lswt_correction_monomials`.
+    g = contractions(swt; tol, grid)
+    E2 = wick_expectation(swt.quadratic, g, nothing)
     E0 = sum(t -> t.c, lswt_correction_monomials(swt, Val{0}()); init=0.0im)
-    Nsites = nsites(uncontracted_system(swt.sys))
-    return swt.classical_energy + quadratic_energy(swt, static_quadrature(swt, grid; tol)) + real(E0) / Nsites
+    return swt.classical_energy + real(E2 + E0) / nsites(uncontracted_system(swt.sys))
 end
 
 """
@@ -155,33 +153,8 @@ vacuum requires `grid = swt.vacuum.grid`.
 """
 function variational_energy_per_site(swt::SpinWaveTheory; tol=0.01, grid=nothing)
     check_corrections_supported(swt)
-    g = contractions(swt, static_quadrature(swt, grid; tol))
+    g = contractions(swt; tol, grid)
     return first(variational_energy(swt.sys, swt.vacuum.frames, g))
-end
-
-# ⟨H₂⟩ per site in the vacuum of `swt`, for the bare quadratic Hamiltonian of
-# LSWT, averaged over the magnetic Brillouin zone. With correlations ⟨x x†⟩ =
-# UU† from `vacuum_modes!`, it is the zone average of (tr(H UU†) - tr A)/2, with
-# A the (1,1)-block of H. About the harmonic vacuum the first trace is the sum of
-# the magnon energies, so that this is the zero-point energy less the
-# normal-ordering constant. The trace of A is q-dependent wherever a bond joins
-# a site to its own periodic image, e.g. a ferromagnet, so it cannot be taken at
-# q = 0. Unlike the zero-point energy, this holds for an indefinite vacuum too.
-function quadratic_energy(swt::SpinWaveTheory, grid)
-    # Normalize per physical site
-    Nsites = nsites(uncontracted_system(swt.sys))
-    L = nbands(swt)
-    (H, Hb) = (zeros(ComplexF64, 2L, 2L), zeros(ComplexF64, 2L, 2L))
-    ws = BogoliubovWorkspace(L)
-    E₀ = spectral_scale(swt)
-    return E₀ * bz_average(grid) do q_supercell
-        U = vacuum_modes!(ws, H, swt, q_supercell)
-        Hb .= 0
-        accum_table!(Hb, swt.bare_table, q_supercell)
-        isnothing(swt.ewald) || accum_ewald!(Hb, swt.ewald, q_supercell)
-        trA = real(tr(view(Hb, 1:L, 1:L)))
-        return (real(dot(U, Hb * U)) - trA) / (2Nsites * E₀)
-    end
 end
 
 """
@@ -209,15 +182,10 @@ tolerance `tol`, or on a uniform `grid` if specified.
 function boson_density(swt::SpinWaveTheory; tol=0.01, grid=nothing)
     L = nbands(swt)
     nf = nflavors(swt)
-    H = zeros(ComplexF64, 2L, 2L)
-    ws = BogoliubovWorkspace(L)
+    g = contractions(swt; tol, grid)
     # Bosons are laid out as (flavor, atom) with flavor fastest, so each site
-    # owns a contiguous run of `nf` flavors. With ⟨x x†⟩ = UU†, the density of
-    # boson a is ⟨b†_a b_a⟩ = (UU†)[L+a, L+a].
-    return bz_average(static_quadrature(swt, grid; tol)) do q_supercell
-        U = vacuum_modes!(ws, H, swt, q_supercell)
-        [sum(abs2, view(U, L .+ (i-1)*nf .+ (1:nf), :)) for i in 1:div(L, nf)]
-    end
+    # owns a contiguous run of `nf` flavors
+    return [sum(a -> real(g(L+a, a, zero(Vec3))), (i-1)*nf .+ (1:nf)) for i in 1:div(L, nf)]
 end
 
 """
@@ -265,7 +233,7 @@ function corrected_magnetic_moments(swt::SpinWaveTheory; tol=0.01, grid=nothing)
     if isnothing(sys.ewald)
         (; g, w) = StaticExpansion(swt; tol, grid)
     else
-        (g, w) = (contractions(swt, static_quadrature(swt, grid; tol)), zeros(ComplexF64, 2nbands(swt)))
+        (g, w) = (contractions(swt; tol, grid), zeros(ComplexF64, 2nbands(swt)))
     end
 
     # ⟨𝐒⟩ to O(1/s): the classical dipole, its tilt by one displaced leg, and

@@ -233,8 +233,7 @@ end
 # separately as (energy × wavevector) matrices: `transverse` from w†Gw, `cross`
 # from the terms linear in K_md, and `direct` from the rest. Also returns
 # `disp`, the energies of the vacuum; `breakdown`, a mask over wavevectors at
-# which the resummed model is unstable; for `:one_loop_on_shell`, `bands`, the
-# energies, half widths and intensities of the poles.
+# which the resummed model is unstable.
 function corrected_channels(swt::SpinWaveTheory, qpts, scheme; energies, η,
                             grid=auto_loop_grid(swt, η), threaded=false, verbose=false)
     scheme in (:one_loop, :two_magnon_ladder, :one_loop_projected, :one_loop_on_shell) ||
@@ -272,10 +271,6 @@ function corrected_channels(swt::SpinWaveTheory, qpts, scheme; energies, η,
     disp = zeros(L, length(qpts.qs))
     # On-shell decay rate of each band, for the `verbose` report
     linewidths = fill(NaN, L, length(qpts.qs))
-    # Poles of `:one_loop_on_shell`: energies, half widths and intensities
-    bands = scheme != :one_loop_on_shell ? nothing :
-        (; disp = zeros(L, length(qpts.qs)), widths = zeros(L, length(qpts.qs)),
-           data = zeros(ncomp, L, length(qpts.qs)))
     # Not a `BitVector`, whose threaded writes would race within each 64-bit
     # chunk
     breakdown = fill(false, length(qpts.qs))
@@ -300,7 +295,7 @@ function corrected_channels(swt::SpinWaveTheory, qpts, scheme; energies, η,
         (; ε, w) = se
         view(disp, :, iq) .= view(ε, 1:L)
         E = Diagonal(abs.(ε))
-        (; Σ, K, poles, stable) = dyson_model(se, scheme, zs)
+        (; Σ, K, stable) = dyson_model(se, scheme, zs)
         breakdown[iq] = !stable
 
         # The real components tr(F_i C) at one energy, with C = (χ - χ†)/2πi
@@ -319,18 +314,6 @@ function corrected_channels(swt::SpinWaveTheory, qpts, scheme; energies, η,
             accum_channel!(chans.transverse, iω, -w' * G * w)
             accum_channel!(chans.cross, iω, -(Kdm * G * w + w' * G * Kmd))
             accum_channel!(chans.direct, iω, -(Kdd + Kdm * G * Kmd))
-        end
-
-        if scheme == :one_loop_on_shell
-            for n in 1:L
-                # The channel amplitudes of the pole, a = ⟨0|A_c|n⟩, whose
-                # correlations a a† contract with each form
-                a = vec(w[1:L, :]' * poles.U[:, n])
-                (bands.disp[n, iq], bands.widths[n, iq]) = (poles.λ[n], poles.Γ[n])
-                for (k, F) in enumerate(forms)
-                    bands.data[k, n, iq] = real(dot(a, F, a)) / Ncells
-                end
-            end
         end
 
         if verbose
@@ -378,17 +361,16 @@ function corrected_channels(swt::SpinWaveTheory, qpts, scheme; energies, η,
     # Values of the measure from their real components
     T = eltype(swt.measure)
     chans = map(xs -> measure_values(T, xs), chans)
-    isnothing(bands) || (bands = (; bands..., data=measure_values(T, bands.data)))
-    return (; cryst, qpts, energies, chans..., disp, breakdown, bands)
+    return (; cryst, qpts, energies, chans..., disp, breakdown)
 end
 
 # The quadratic model of magnons and bath that the `scheme` propagates, given
 # the one-loop self-energy `se`: a static Nambu matrix `Σ` and the bath
 # transform `K` at each of the frequencies `zs`, and whether the model is
-# `stable`. `:one_loop_on_shell` also returns its `poles`. Only `:one_loop` and
-# `:two_magnon_ladder` keep the blocks K_md and K_dm that couple the magnons to
-# the continuum; the other schemes assemble only the magnon term and the bare
-# continuum. See the discussion at the head of this file.
+# `stable`. Only `:one_loop` and `:two_magnon_ladder` keep the blocks K_md and
+# K_dm that couple the magnons to the continuum; the other schemes assemble only
+# the magnon term and the bare continuum. See the discussion at the head of this
+# file.
 function dyson_model(se::SelfEnergy, scheme, zs)
     (; ε, η, Σstat, decay, source) = se
     L = length(ε) ÷ 2
@@ -398,14 +380,14 @@ function dyson_model(se::SelfEnergy, scheme, zs)
         # see `ladder_transform` and the head of this file
         (; K, Kη, δK0, stable) = ladder_transform(se, zs)
         Σ = Σstat - δK0
-        return (; Σ, K, poles=nothing, stable = stable && static_stable(se, Σ + Kη))
+        return (; Σ, K, stable = stable && static_stable(se, Σ + Kη))
     end
 
     (Kdec, Ksrc) = map(ρ -> cauchy_transform((ρ,), zs), (decay, source))
     K = Kdec + Ksrc
     if scheme == :one_loop
         Kη = cauchy_transform((decay, source), [im*η])[p, p, 1]
-        return (; Σ=Σstat, K, poles=nothing, stable=static_stable(se, Σstat + Kη))
+        return (; Σ=Σstat, K, stable=static_stable(se, Σstat + Kη))
     end
     d = 2L+1:decay.dim
     K[p, d, :] .= 0
@@ -425,7 +407,7 @@ function dyson_model(se::SelfEnergy, scheme, zs)
         end
         (Fd, Fs) = map(ρ -> cauchy_transform((ρ,), complex.(ε)), (decay, source))
         Σ = banded(n -> Σstat + view(n ≤ L ? Fs : Fd, p, p, n))
-        return (; Σ, K, poles=nothing, stable=true)
+        return (; Σ, K, stable=true)
     end
 
     @assert scheme == :one_loop_on_shell
@@ -435,7 +417,7 @@ function dyson_model(se::SelfEnergy, scheme, zs)
     (; λ, Γ, U) = on_shell_poles(se)
     Σ = U * Diagonal(λ - im * Γ .* [ones(L); -ones(L)]) * U' - Diagonal(abs.(ε))
     K[p, p, :] .= 0
-    return (; Σ, K, poles=(; λ=λ[1:L], Γ=Γ[1:L], U=U[1:L, 1:L]), stable=true)
+    return (; Σ, K, stable=true)
 end
 
 # Whether the static magnon matrix M = |ε| + `Σ0`, with Σ0 the self-energy at

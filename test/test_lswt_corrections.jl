@@ -152,6 +152,10 @@
 
     # Static weight of the one-magnon bands, Σ_{n ≤ L} w[n, μ] conj(w[n, ν])
     # with w = T'ũ, contracted through the measure's combiner exactly as
+    # Expectation per site of the monomials `terms`, in the contractions of the
+    # `StaticExpansion` `st` of `swt`
+    expectation(swt, st, terms) = real(Sunny.wick_expectation(terms, st.g, nothing; nfactors=2)) / Sunny.nsites(swt.sys)
+
     # `corrected_intensities` contracts the spectral function. With `metric`,
     # the hole bands n > L enter with a minus sign, giving the commutator w'Ĩw.
     # Passing `drop` subtracts |δA|², leaving the cross term 2Re(A conj(δA))
@@ -224,7 +228,7 @@ end
 
 @testitem "1/s corrections on a lattice" setup=[CorrectionModels] begin
     using LinearAlgebra
-    using .CorrectionModels: canted_square, square_cryst, square_afm, sun_cluster, cluster
+    using .CorrectionModels: canted_square, square_cryst, square_afm, sun_cluster, cluster, expectation
 
     # Default accuracy for the momentum integrals, enough for the checks below
     # that compare against a reference value: the tightest of them, Oguchi's ζ,
@@ -246,7 +250,7 @@ end
         Zc = dispersion(Sunny.swt_with_vacuum(swt; correction=st.terms2), qs) ./ dispersion(swt, qs)
         @test maximum(abs, Zc .- Zc[1]) < 1e-6
         @test Zc[1] - 1 ≈ 0.1579474 atol=1e-6
-        @test st.E4 ≈ -0.01247369 atol=1e-7
+        @test expectation(swt, st, st.terms4) ≈ -0.01247369 atol=1e-7
     end
 
     # ---- What a collinear structure switches off ----
@@ -295,10 +299,9 @@ end
         @test abs(E(1 + 1e-3) - E(1 - 1e-3)) / 2e-3 < 1e-6
         @test E(1) ≈ variational_energy_per_site(sc; grid) atol=1e-14
         # The variational energy pairs the couplings with Wick expectations,
-        # and the corrected energy takes ⟨H₂⟩ from the zero-point energy of the
-        # Bogoliubov modes. They agree, except that only the latter sees the
-        # `regularization`, which contributes in proportion, here ~1e-9.
-        @test E(0) ≈ corrected_energy_per_site(scaled(0); grid) + Sunny.StaticExpansion(scaled(0); grid).E4 atol=1e-8
+        # and the corrected energy contracts the monomials of H₂
+        st0 = Sunny.StaticExpansion(scaled(0); grid)
+        @test E(0) ≈ corrected_energy_per_site(scaled(0); grid) + expectation(sc, st0, st0.terms4) atol=1e-12
         # The corrected energy about a deformed vacuum subtracts the deformation
         # as a counterterm, and so is stationary about the harmonic vacuum
         Ec(λ) = corrected_energy_per_site(scaled(λ); grid)
@@ -333,8 +336,8 @@ end
         sw = SpinWaveTheory(sys; measure=nothing)
         grid = (1, 1, 1)
         st = Sunny.StaticExpansion(sw; grid)
-        E2 = real(Sunny.wick_expectation(Sunny.lswt_correction_monomials(sw, Val{2}()), st.g, nothing)) / Sunny.nsites(sys)
-        @test variational_energy_per_site(sw; grid) ≈ corrected_energy_per_site(sw; grid) + st.E4 + E2 atol=1e-12
+        @test variational_energy_per_site(sw; grid) ≈ corrected_energy_per_site(sw; grid) +
+              expectation(sw, st, st.terms4) + expectation(sw, st, Sunny.lswt_correction_monomials(sw, Val{2}())) atol=1e-12
     end
     # A ferromagnet against the field is an energy maximum. Its frequencies are
     # real, so every iterate has a vacuum, but the fixed point is indefinite.
@@ -458,7 +461,7 @@ end
             return (; ε = dispersion(swt, qs),
                       E = corrected_energy_per_site(swt; tol),
                       n = boson_density(swt; tol),
-                      E4 = st.E4,
+                      E4 = expectation(swt, st, st.terms4),
                       εc = dispersion(Sunny.swt_with_vacuum(swt; correction=st.terms2), qs),
                       λ = poles.disp,
                       Γ = poles.widths,
@@ -540,8 +543,7 @@ end
     # soft band barely moves with η, even at ε ≈ η, where the regulator of
     # `on_shell_poles` acts. At ε + iη it moved by 25%.
     let sys = canted_square(1/2, 1), swt = SpinWaveTheory(sys; measure=ssf_perp(sys))
-        soft(η) = minimum(Sunny.corrected_channels(swt, [[0.005, 0.005, 0]], :one_loop_on_shell;
-                                                   energies=Float64[], η, grid=(24, 24, 1)).bands.disp)
+        soft(η) = minimum(dressed_poles_on_shell(swt, [[0.005, 0.005, 0]]; η, grid=(24, 24, 1)).disp)
         @test soft(0.05) ≈ soft(0.02) rtol=5e-3
     end
 
@@ -659,25 +661,12 @@ end
     # The reproduction schemes propagate the resolvent of a stable quadratic
     # model here, and assemble the magnon term and the continuum separately, so
     # both are positive. The magnon term of `:one_loop_projected` keeps the
-    # amplitudes and metric, so it satisfies the commutator sum rule;
-    # `:one_loop_on_shell` keeps a unit-weight Lorentzian per pole, whose
-    # intensity is that of its `bands`.
+    # amplitudes and metric, so it satisfies the commutator sum rule.
     for scheme in (:one_loop_projected, :one_loop_on_shell)
         c = Sunny.corrected_channels(swt2, qs2, scheme; energies, η, grid)
         @test all(≥(0), (c.transverse + c.cross + c.direct)[pos, :])
         if scheme == :one_loop_projected
             @test maximum(abs, vec(sum(c.transverse; dims=1)) * step(energies) - comms) < 2e-3 * maximum(refs)
-        else
-            # Every pole decays forward in time, by construction
-            @test all(≥(0), c.bands.widths)
-            # Each pole is a Lorentzian of half width Γ + η carrying the
-            # intensity of its band, and the hole poles at 𝐪 mirror the bands
-            # at -𝐪, so that the weight at ω > 0 is known in closed form. The
-            # residual is the tail beyond the window.
-            m = Sunny.corrected_channels(swt2, -qs2, scheme; energies=[0.0], η, grid).bands
-            above(b) = @. b.data * (1/2 + atan(b.disp / (b.widths + η)) / π)
-            @test vec(sum(c.transverse[pos, :]; dims=1)) * step(energies) ≈
-                  vec(sum(above(c.bands) - (m.data - above(m)); dims=1)) rtol=1e-3
         end
     end
 

@@ -13,7 +13,7 @@
 # Only the coefficients depend on the frames, and linearly. So the same list
 # serves the boson expansion below and, paired with frozen expectation values
 # of the basis, the variational energy whose frame derivatives relax the
-# structure of a self-consistent vacuum; see `frame_derivatives`.
+# structure of a self-consistent vacuum; see `variational_energy`.
 
 # Monomials of the term of K bosons of the Hamiltonian, about the structure
 # whose local frames are `frames`, beyond LSWT if `beyond_lswt`. For K ≥ 3,
