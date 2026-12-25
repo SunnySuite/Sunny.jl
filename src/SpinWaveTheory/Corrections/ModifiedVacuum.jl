@@ -49,8 +49,8 @@ mean_field_correction(swt::SpinWaveTheory, terms4, g::Contractions) =
     [wick_reduce(terms4, g, nothing, Val{2}()); lswt_correction_monomials(swt, Val{2}())]
 
 """
-    to_sc_hf_vacuum(swt::SpinWaveTheory; grid, guess=swt, scf_tol=1e-8,
-                    maxiters=200, memory=5)
+    to_sc_hf_vacuum(swt::SpinWaveTheory; dE=nothing, grid=nothing, guess=swt,
+                    scf_tol=1e-8, maxiters=200, memory=5)
 
 A modified `swt` where the vacuum and the spin directions are solved according
 to self-consistent Hartree-Fock-Bogoliubov theory. This produces a stationary
@@ -69,25 +69,41 @@ particular, a Goldstone mode that coexists with cubic vertices acquires a
 spurious gap. Gapped phases, e.g. of an anisotropic magnet in a field, are not
 affected in this way. Self-consistency also brings more moving parts. The
 iterations may fail to converge, or may converge to an unintended structure.
-Integration over the Brillouin zone requires a uniform `grid`, which subsequent
-calculations must share.
 
-The `grid` is best chosen with `auto_loop_grid(swt, Δε)`. For static properties,
-`Δε` about a tenth of the bandwidth is often sufficient. If dynamics is the
-target, `Δε` should be comparable to the desired energy regulator `η`.
-Subsequent one-loop calculations must use `grid = swt.vacuum.grid`.
+Integration over the Brillouin zone is by summation over a uniform grid, which
+subsequent calculations must share by passing `grid = swt.vacuum.grid`. Either
+pass explicit dimensions `grid = (n1, n2, n3)`, or an energy resolution `dE`,
+the typical change of two-magnon energies between neighboring grid points. The
+latter selects [`auto_loop_grid`](@ref) applied to a self-consistent spectrum,
+as calculated from a preliminary self-consistent solve on a coarse grid. For
+later one-loop calculations, such as [`corrected_intensities`](@ref) with
+regulator `η`, a reasonable choice is `dE = η`. If only static properties are
+needed, a tenth of the magnon bandwidth is a reasonable starting point.
 
 The iteration starts from the vacuum and spin directions of `guess`, e.g. a
-previous result at a nearby field, which need not be stable. Anderson mixing is
-applied over the last `memory` iterates. Iterations stop upon convergence to
+previous result `sc` at a nearby field, which need not be stable. In such a
+sweep, `grid = sc.vacuum.grid` keeps every result on one grid. Anderson mixing
+is applied over the last `memory` iterates. Iterations stop upon convergence to
 `scf_tol`, up to `maxiters` iterations. An `InstabilityError` is thrown if
 quantum fluctuations do not stabilize the structure.
 """
-function to_sc_hf_vacuum(swt::SpinWaveTheory; grid, guess=swt, scf_tol=1e-8, maxiters=200, memory=5)
-    grid isa NTuple{3, Integer} || error("Self-consistency needs grid dimensions `grid = (n1, n2, n3)`.")
+function to_sc_hf_vacuum(swt::SpinWaveTheory; dE=nothing, grid=nothing, guess=swt, scf_tol=1e-8, maxiters=200,
+                         memory=5)
     guess.sys.mode == swt.sys.mode && nbands(guess) == nbands(swt) ||
         error("Guess must have the same sites and mode as `swt`")
-    return self_consistent_vacuum(swt, guess.vacuum, Int.(grid); relax=true, scf_tol, maxiters, memory)
+    isnothing(dE) == isnothing(grid) && error("Specify exactly one of `dE` and `grid`")
+    solve(grid, seed) = self_consistent_vacuum(swt, seed, grid; relax=true, scf_tol, maxiters, memory)
+    if !isnothing(grid)
+        grid isa NTuple{3, Integer} || error("Expected `grid` of form (n1, n2, n3), got $grid")
+        return solve(Int.(grid), guess.vacuum)
+    end
+
+    # Otherwise the grid is chosen from the spectrum of the result itself, which
+    # exists even where the harmonic vacuum does not. A first solve, with 8
+    # points along each dispersing axis, gives that spectrum and seeds the solve
+    # on the grid that `auto_loop_grid` derives from it.
+    sc = solve(ntuple(d -> is_dispersing(swt, d) ? 8 : 1, 3), guess.vacuum)
+    return solve(auto_loop_grid(sc; dE), sc.vacuum)
 end
 
 # The stationary point of F, defined below, in the contractions g and, if

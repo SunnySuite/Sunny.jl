@@ -327,6 +327,11 @@ end
         st12 = to_sc_hf_vacuum(SpinWaveTheory(canted_square(1/2, 1.2); measure=nothing); grid)
         st′ = to_sc_hf_vacuum(swt; grid, guess=st12)
         @test sc_hf_energy_per_site(st′; grid) ≈ E(1) atol=1e-12
+        # Without an explicit grid, it is chosen from the spectrum of the result
+        # at energy resolution dE, here about a tenth of the bandwidth
+        @test_throws "exactly one" to_sc_hf_vacuum(swt)
+        auto = to_sc_hf_vacuum(swt; dE=0.15)
+        @test auto.vacuum.grid == (19, 19, 1)
     end
     # The same identity with a biquadratic exchange, whose scalar part is a pair
     # coupling of its own, and an anisotropy, whose sub-leading two-boson words
@@ -401,7 +406,7 @@ end
         # the shift leaves unchanged. A stronger field makes the coarse sampling
         # meet the instability.
         set_field!(sysB, [1.5, 0, 0])
-        @test auto_loop_grid(SpinWaveTheory(sysB; measure=nothing), 0.1) == auto_loop_grid(swt, 0.1)
+        @test auto_loop_grid(SpinWaveTheory(sysB; measure=nothing); dE=0.1) == auto_loop_grid(swt; dE=0.1)
     end
     # `corrected_magnetic_moments` both depletes each moment (|μ| = 1 → 0.887)
     # and tilts it by the tadpole (0.37° away from the field here), and is
@@ -526,10 +531,10 @@ end
     # The automatic loop grid scales inversely with the energy step, with the
     # non-dispersing c axis left at one point and a floor of 4 elsewhere.
     # Otherwise `grid` must be dimensions.
-    @test auto_loop_grid(swt, 0.1) == (57, 57, 1)
-    @test auto_loop_grid(swt, 0.05) == (113, 113, 1)
-    @test auto_loop_grid(swt, 5.0) == (4, 4, 1)
-    @test_throws "must be positive" auto_loop_grid(swt, 0)
+    @test auto_loop_grid(swt; dE=0.1) == (57, 57, 1)
+    @test auto_loop_grid(swt; dE=0.05) == (113, 113, 1)
+    @test auto_loop_grid(swt; dE=5.0) == (4, 4, 1)
+    @test_throws "must be positive" auto_loop_grid(swt; dE=0)
     @test_throws "must be positive" Sunny.OneLoop(swt; η=-0.1)
     @test_throws "Expected `grid` of form" boson_density(swt; grid=1e-3)
     let grid = (8, 8, 1), η = 1e-8

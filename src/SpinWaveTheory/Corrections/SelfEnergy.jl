@@ -234,7 +234,7 @@ struct OneLoop
 end
 
 """
-    OneLoop(swt::SpinWaveTheory; energies=nothing, η, grid=auto_loop_grid(swt, η))
+    OneLoop(swt::SpinWaveTheory; energies=nothing, η, grid=auto_loop_grid(swt; dE=η))
 
 The one-loop expansion about the Gaussian state of `swt`, with everything that
 is common to all wavevectors: the mean-field, tadpole and sub-leading
@@ -244,7 +244,7 @@ and the resolution of the loop integrals. Keywords are as in
 `SelfEnergy`. The mean fields are taken on the loop grid, so that static and
 dynamic shifts cancel exactly at each Goldstone mode.
 """
-function OneLoop(swt::SpinWaveTheory; energies=nothing, η, grid=auto_loop_grid(swt, η))
+function OneLoop(swt::SpinWaveTheory; energies=nothing, η, grid=auto_loop_grid(swt; dE=η))
     η > 0 || error("Regulator `η` must be positive.")
     grid = checked_grid(swt, grid)
     bin_width = η / 10
@@ -461,13 +461,12 @@ The default `η=0` is valid only without cubic vertices, e.g. for collinear orde
 in `:dipole` mode. Then the self-energy is static, the widths vanish, and no
 regularization is applied. Otherwise, a positive broadening `η` is required. It
 regulates the integral over the two-magnon continuum, which is summed on a
-uniform `grid`, by default [`auto_loop_grid`](@ref)`(swt, η)`. A band softer
+uniform `grid`, by default [`auto_loop_grid`](@ref)`(swt; dE=η)`. A band softer
 than about `2η` is not resolved, and its correction is switched off smoothly.
 
 With `η=0` and no explicit `grid`, integration over the Brillouin zone is by
-adaptive cubature to the relative tolerance `tol`. In a fit, a fixed `grid`
-keeps the result smooth in the model parameters, whereas adaptive cubature can
-jump at the scale of `tol` as its subdivision of the zone changes.
+adaptive cubature to the relative tolerance `tol`; specify instead a fixed
+`grid` if smoothness in model parameters is required.
 """
 function dressed_poles_on_shell(swt::SpinWaveTheory, qpts; η=0, grid=nothing, tol=0.01,
                                 threaded=false, verbose=false)
@@ -479,7 +478,7 @@ function dressed_poles_on_shell(swt::SpinWaveTheory, qpts; η=0, grid=nothing, t
         # regulator or loop grid
         ol = OneLoop(swt, 0.0, nothing, 0.0, st)
     else
-        ol = OneLoop(swt; η, grid=@something(grid, auto_loop_grid(swt, η)))
+        ol = OneLoop(swt; η, grid=@something(grid, auto_loop_grid(swt; dE=η)))
     end
     if verbose
         println("dressed_poles_on_shell")

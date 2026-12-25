@@ -12,22 +12,22 @@
 using Sunny, LinearAlgebra
 using GLMakie
 
-# One zigzag chain of the Pbcn structure of CoNb₂O₆, with Co at Wyckoff 4c.
-# The subgroup P2/c (unique axis b) of Pbcn keeps one chain per cell. The other
+# One zigzag chain of the Pbcn structure of CoNb₂O₆, with Co at Wyckoff 4c. The
+# subgroup P2/c (unique axis b) of Pbcn keeps one chain per cell. The other
 # chain of the crystal, mirrored by a ↦ -a, scatters identically for momentum in
 # the bc plane and is omitted, as are interchain couplings. The laboratory frame
 # of the paper has y0 along b, the field direction, and the Ising axis z0 in the
-# ac plane at γ = 29.6° from c. Couplings are in meV between effective spins
-# s = 1/2. The glide symmetry of the chain alternates the sign of Jyz between
-# its two bonds. The polarized state is stationary at every field, since the
-# alternating Jyz cancels at each site.
+# ac plane at γ = 29.6° from c. The lattice vectors are rotated into this frame,
+# so that couplings and g-tensor enter as in the paper. Couplings are in meV
+# between effective spins s = 1/2. The glide symmetry of the chain alternates
+# the sign of Jyz between its two bonds. The polarized state is stationary at
+# every field, since the alternating Jyz cancels at each site.
 
 units = Units(:meV, :angstrom)
-latvecs = lattice_vectors(14.12, 5.701, 5.036, 90, 90, 90)
-cryst = Crystal(latvecs, [[0, 0.3311, 1/4]], "P 1 2/c 1")
 γ = deg2rad(29.6)
 R = [cos(γ) 0 sin(γ); 0 1 0; -sin(γ) 0 cos(γ)]
-to_crystal(M) = R * M * R'
+latvecs = R' * lattice_vectors(14.12, 5.701, 5.036, 90, 90, 90)
+cryst = Crystal(latvecs, [[0, 0.3311, 1/4]], "P 1 2/c 1")
 
 # Best-fit couplings from L. Woodland et al., _Tuning the confinement potential
 # between spinons in the Ising chain compound CoNb₂O₆ using longitudinal fields
@@ -39,10 +39,10 @@ Jyy = -0.67
 Jzz = -2.48
 Jyz = -0.56
 
-g = to_crystal(diagm([3.29, 3.32, 6.90]))
+g = diagm([3.29, 3.32, 6.90])
 sys = System(cryst, [1 => Moment(; s=1/2, g)], :dipole)
-set_exchange!(sys, to_crystal([Jxx 0 0; 0 Jyy Jyz; 0 Jyz Jzz]), Bond(1, 2, [0, 0, 0]))
-set_exchange!(sys, to_crystal(diagm([0.077, 0.077, 0.19])), Bond(1, 1, [0, 0, 1]))
+set_exchange!(sys, [Jxx 0 0; 0 Jyy Jyz; 0 Jyz Jzz], Bond(1, 2, [0, 0, 0]))
+set_exchange!(sys, diagm([0.077, 0.077, 0.19]), Bond(1, 1, [0, 0, 1]))
 polarize_spins!(sys, [0, -1, 0])
 
 # Spin-wave theory at field B along b
@@ -51,15 +51,6 @@ function swt_at(sys, B)
     return SpinWaveTheory(sys; measure=ssf_perp(sys))
 end
 
-# The self-consistent vacuum exists also below Hc, where the harmonic vacuum
-# does not. Its loop grid, which later calculations must also use, is chosen
-# from the harmonic vacuum at a high field, where it is stable. The regulator η
-# broadens one-loop spectra, and the smaller η_fine resolves sharp features.
-sc_vacuum(sys, B; grid) = to_sc_hf_vacuum(swt_at(sys, B); grid)
-loop_grid(sys, η) = auto_loop_grid(swt_at(sys, 16.5), η)
-(η, η_fine) = (0.05, 1e-3)
-grid = loop_grid(sys, η)
-
 # ## Fig. 8: magnon gap vs. field
 #
 # The gap at Γ in LSWT, which closes at the classical Hc, and with the cubic
@@ -67,25 +58,31 @@ grid = loop_grid(sys, η)
 # paper's LSWT + 1/S). The latter diverges as LSWT softens. Below and through
 # Hc, the SCHF + Σ⁽³⁾ gap stays finite, follows the neutron data, and
 # extrapolates to zero near 3.5 T, the spurious critical field noted in the
-# paper (DMRG gives 4.5 T). The loop grid near Hc must resolve the soft magnon,
-# which a small η ensures. Near Hc the 1/s shift can move the physical magnon
-# past its folded copy, so it is tracked by band index.
+# paper (DMRG gives 4.5 T). Near Hc the 1/s shift can move the physical magnon
+# past its folded copy, so it is tracked by band index. The self-consistent
+# vacuum exists also below Hc, where the harmonic vacuum does not.
 
 Γ = [[0, 0, 0]]
-function gap_on_shell(swt; η, grid)
+function gap_on_shell(swt; η, grid=nothing)
     n = argmin(vec(dispersion(swt, Γ)))
     return dressed_poles_on_shell(swt, Γ; η, grid).disp[n]
 end
+# The self-consistent gap stays finite, so a moderate η suffices. One grid,
+# chosen at the highest field, is shared by the sweep.
+η = 0.05
 Bs = range(16.5, 3.5, 53)
-gap_3 = [gap_on_shell(sc_vacuum(sys, B; grid); η, grid) for B in Bs]
+grid = to_sc_hf_vacuum(swt_at(sys, first(Bs)); dE=η).vacuum.grid
+gap_3 = [gap_on_shell(to_sc_hf_vacuum(swt_at(sys, B); grid); η, grid) for B in Bs]
 
 Bc = 8.8305 # classical critical field, where the LSWT gap closes
 B_lswt = range(Bc + 1e-4, 16.5, 50)
 gap_lswt = [minimum(dispersion(swt_at(sys, B), Γ)) for B in B_lswt]
+# Near Hc the loop grid must resolve the soft LSWT magnon, which a small η
+# ensures
+η = 1e-3
 B_1s = [8.85, 8.9, 8.95, 9, 9.05, 9.1, 9.2, 9.35, 9.5, 9.75, 10, 10.5, 11, 12, 13, 14, 15, 16.5]
 gap_1s = map(B_1s) do B
-    swt = swt_at(sys, B)
-    return gap_on_shell(swt; η=η_fine, grid=auto_loop_grid(swt, η_fine))
+    return gap_on_shell(swt_at(sys, B); η)
 end
 # Neutron data, as digitized from the figure
 (B_exp, gap_exp, err_exp) = ([7, 8, 9], [0.45, 0.67, 0.905], [0.02, 0.16, 0.02])
@@ -113,8 +110,8 @@ fig8
 # The default grid for this η still leaves some jitter in Σ⁽³⁾ inside the
 # continuum, which a grid about 3× finer removes.
 
-grid9 = loop_grid(sys, η_fine)
-sc7 = sc_vacuum(sys, 7; grid=grid9)
+η = 1e-3
+sc7 = to_sc_hf_vacuum(swt_at(sys, 7); dE=η)
 
 # Unfolded SCHF dispersion ε(k) for k in units of 2π/c
 function unfolded_dispersion(swt, ks)
@@ -125,7 +122,7 @@ end
 N = 400
 ks = 2 .* (0:N-1) ./ N
 (ib, ε) = unfolded_dispersion(sc7, ks)
-poles = dressed_poles_on_shell(sc7, [[0, 0, k] for k in ks]; η=η_fine, grid=grid9)
+poles = dressed_poles_on_shell(sc7, [[0, 0, k] for k in ks]; η, sc7.vacuum.grid)
 (ε3, Γ3) = map((poles.disp, poles.widths)) do X
     [X[n, j] for (j, n) in enumerate(ib)]
 end
@@ -177,14 +174,15 @@ fig9
 # along the chain. The dashed line is the lower edge of the two-magnon continuum
 # into which the magnon decays.
 
-sc = sc_vacuum(sys, 7; grid)
+η = 0.05
+sc = to_sc_hf_vacuum(swt_at(sys, 7); dE=η)
 # The paper takes k_b = 0.3 k_c. The shadow weight grows with k_b, and the data
 # show it with similar weight near Q and Q′, so k_b is fixed here at its value
 # at Q, where k_c = 2π/c. In r.l.u. of b, this is k_b = 0.3 b/c.
-qb = 0.3 * latvecs[2, 2] / latvecs[3, 3]
+qb = 0.3 * norm(latvecs[:, 2]) / norm(latvecs[:, 3])
 path = q_space_path(cryst, [[0, qb, 0], [0, qb, 1], [0, qb, 2], [0, qb, 3]], 600; labels=["Γ", "Q", "Γ′", "Q′"])
 energies = range(0, 6, 601)
-res = corrected_intensities(sc, path, :one_loop; energies, η, grid)
+res = corrected_intensities(sc, path, :one_loop; energies, η, sc.vacuum.grid)
 fig10 = Figure(size=(650, 450))
 ax = plot_intensities!(fig10[1, 1], res; colormap=:jet, colorrange=(0, 50), title="B = 7 T")
 lines!(ax, continuum_edge(sc, [q[3] for q in path.qs]); color=:white, linestyle=:dash, linewidth=2)

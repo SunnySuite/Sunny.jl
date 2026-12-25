@@ -97,7 +97,7 @@
 
 """
     corrected_intensities(swt::SpinWaveTheory, qpts, scheme; energies, η, kernel=nothing,
-                          kT=0, grid=auto_loop_grid(swt, η), mark_breakdown=true,
+                          kT=0, grid=auto_loop_grid(swt; dE=η), mark_breakdown=true,
                           threaded=false, verbose=false)
 
 Dynamical spin structure factor with corrections beyond the linear spin wave
@@ -123,9 +123,9 @@ Keyword arguments are as in [`intensities`](@ref), but an intrinsic broadening
 `η` is required and `kT` must currently remain zero. The parameter `η` also acts
 as a regulator for loop integrals over the Brillouin zone. These integrals are
 evaluated by discrete summation over uniform `grid` dimensions `(n1, n2, n3)`.
-The [`auto_loop_grid`](@ref) default steps two-magnon energies by about `η`
-between neighboring points, so the cost grows as ``η^{-D}`` for ``D`` dispersing
-dimensions.
+The default [`auto_loop_grid`](@ref) with `dE = η` changes two-magnon energies
+by about `η` between neighboring points, so the cost grows as ``η^{-D}`` for
+``D`` dispersing dimensions.
 
 Where corrections are large, the resummed propagator can become unstable,
 signaling that perturbation theory has broken down at that wavevector. This is
@@ -212,7 +212,7 @@ Set `verbose=true` to print a progress bar and diagnostics.
    (2026)](https://doi.org/10.1038/s41535-026-00873-9).
 """
 function corrected_intensities(swt::SpinWaveTheory, qpts, scheme; energies, η, kernel=nothing,
-                               kT=0, grid=auto_loop_grid(swt, η), mark_breakdown=true,
+                               kT=0, grid=auto_loop_grid(swt; dE=η), mark_breakdown=true,
                                threaded=false, verbose=false)
     num_observables(swt.measure) == 0 && error("No observables! Construct SpinWaveTheory with a `measure` argument.")
     iszero(kT) || error("Corrected intensities at kT > 0 are not yet supported.")
@@ -235,7 +235,7 @@ end
 # `disp`, the energies of the vacuum; `breakdown`, a mask over wavevectors at
 # which the resummed model is unstable.
 function corrected_channels(swt::SpinWaveTheory, qpts, scheme; energies, η,
-                            grid=auto_loop_grid(swt, η), threaded=false, verbose=false)
+                            grid=auto_loop_grid(swt; dE=η), threaded=false, verbose=false)
     scheme in (:one_loop, :two_magnon_ladder, :one_loop_projected, :one_loop_on_shell) ||
         error("Unknown scheme :$scheme; use :one_loop, :two_magnon_ladder, :one_loop_projected or :one_loop_on_shell.")
 

@@ -122,39 +122,49 @@ function foreach_magnon_pair(f, swt::SpinWaveTheory, q_supercell, grid::LoopGrid
 end
 
 """
-    auto_loop_grid(swt::SpinWaveTheory, Δε)
+    auto_loop_grid(swt::SpinWaveTheory; dE)
 
 Dimensions `(n1, n2, n3)` of a uniform momentum-space grid on which two-magnon
-energies step by about `Δε` between neighboring points. A reasonable default is
-``Δε = 1.0 × η``, where ``η`` is the regulator for the retarded susceptibility.
-If intensities will be convolved with an instrument resolution `kernel` much
-broader than ``η``, then a larger ``Δε`` may also suffice.
+energies change by about `dE` between neighboring points. A reasonable default
+is `dE = η`, where ``η`` is the regulator for the retarded susceptibility. If
+intensities will be convolved with an instrument resolution `kernel` much
+broader than ``η``, then a larger `dE` may also suffice.
 
 Along each reciprocal axis of the magnetic cell, let ``W`` be the largest energy
 range of a single band of `swt` on a line parallel to that axis. A pair of
-magnons spans at most ``2W``, so the number of points is ``2W/Δε``, rounded up
-and at least 4, or a single point if this ratio is below one. Halving ``Δε``
+magnons spans at most ``2W``, so the number of points is ``2W/dE``, rounded up
+and at least 4, or a single point if this ratio is below one. Halving `dE`
 doubles the points per axis, which costs 4× in two dimensions and 8× in three.
 
 Spectral features that are smooth on the scale ``η`` converge exponentially fast
-as ``Δε/η`` decreases. The slowest convergence comes from Goldstone modes. On an
+as `dE/η` decreases. The slowest convergence comes from Goldstone modes. On an
 internal magnon line their amplitude diverges as ``ε^{-1/2}``, so that the error
-falls only as `Δε/η` in two dimensions, and as `(Δε/η)^2` in three. In two
-dimensions it is about 1–2% at `Δε = η`. Off-scale intensity near a soft mode
+falls only as `dE/η` in two dimensions, and as `(dE/η)^2` in three. In two
+dimensions it is about 1–2% at `dE = η`. Off-scale intensity near a soft mode
 converges more slowly still.
 """
-function auto_loop_grid(swt, Δε)
+function auto_loop_grid(swt; dE)
     check_corrections_supported(swt)
-    0 < Δε < Inf || error("Grid resolution (by default `η`) must be positive, got $Δε")
+    0 < dE < Inf || error("Energy resolution `dE` must be positive, got $dE")
     # Every frequency-dependent integrand here is a function of the pair energy
     # x(𝐤) = ε_𝐤 + ε_{𝐪-𝐤} smoothed on the scale η, so the grid must resolve
-    # x to within Δε ≲ η. The range x sweeps along a direction is estimated by
+    # x to within dE ≲ η. The range x sweeps along a direction is estimated by
     # the range each band sweeps along a line, doubled for the two magnons; a
-    # non-dispersing direction needs no grid. The band ranges are sampled on a
-    # fixed coarse grid, independent of the one being chosen. The energies are
-    # those of the vacuum modes, which exist even where LSWT is unstable with
-    # real frequencies, some modes then having negative energy.
-    ncoarse = 8
+    # non-dispersing direction needs no grid.
+    ε = probe_energies(swt)
+    return ntuple(3) do d
+        n = 2 * maximum(maximum(ε; dims=d+1) - minimum(ε; dims=d+1)) / dE
+        # The floor of 4 still resolves the 𝐩-dependence of the vertices when
+        # dE is comparable to the bandwidth
+        n < 1 ? 1 : max(4, ceil(Int, n))
+    end
+end
+
+# Energies of the vacuum modes, indexed by band and then by the three indices of
+# a fixed coarse grid, independent of any grid being chosen. The modes exist
+# even where LSWT is unstable with real frequencies, some then having negative
+# energy.
+function probe_energies(swt; ncoarse=8)
     L = nbands(swt)
     H = zeros(ComplexF64, 2L, 2L)
     ws = BogoliubovWorkspace(L)
@@ -165,13 +175,15 @@ function auto_loop_grid(swt, Δε)
         hamiltonian_matrix!(H, swt, q)
         view(ε, :, i, j, k) .= sort(real(diag(U' * H * U)); rev=true)
     end
+    return ε
+end
 
-    return ntuple(3) do d
-        n = 2 * maximum(maximum(ε; dims=d+1) - minimum(ε; dims=d+1)) / Δε
-        # The floor of 4 still resolves the 𝐩-dependence of the vertices when
-        # Δε is comparable to the bandwidth
-        n < 1 ? 1 : max(4, ceil(Int, n))
-    end
+# Whether the quadratic Hamiltonian depends on component d of the wavevector,
+# i.e. whether some coupling crosses the magnetic cell along axis d. Unlike the
+# energies, this needs no vacuum.
+function is_dispersing(swt, d)
+    q = Vec3(0.13, 0.29, 0.41)
+    return !(hamiltonian_matrix(swt, q) ≈ hamiltonian_matrix(swt, q + 0.31 * Vec3(ntuple(==(d), 3))))
 end
 
 # Matrix-valued measure over a bath energy x of either sign. A loop integrand
