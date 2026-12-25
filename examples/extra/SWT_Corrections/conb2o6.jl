@@ -55,7 +55,7 @@ end
 # does not. Its loop grid, which later calculations must also use, is chosen
 # from the harmonic vacuum at a high field, where it is stable. The regulator η
 # broadens one-loop spectra, and the smaller η_fine resolves sharp features.
-sc_vacuum(sys, B; grid) = to_self_consistent_vacuum(swt_at(sys, B); grid)
+sc_vacuum(sys, B; grid) = to_sc_hf_vacuum(swt_at(sys, B); grid)
 loop_grid(sys, η) = auto_loop_grid(swt_at(sys, 16.5), η)
 (η, η_fine) = (0.05, 1e-3)
 grid = loop_grid(sys, η)

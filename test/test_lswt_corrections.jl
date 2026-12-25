@@ -274,7 +274,7 @@ end
     @test Sunny.cubic_vertex_vanishes(swt, Sunny.cubic_monomials(swt))
     grid32 = (32, 32, 1)
     Zcs = map((Sunny.StaticExpansion(swt; grid=grid32).terms2,
-               to_self_consistent_vacuum(swt; grid=grid32, scf_tol=1e-7).vacuum.correction)) do terms2
+               to_sc_hf_vacuum(swt; grid=grid32, scf_tol=1e-7).vacuum.correction)) do terms2
         dispersion(Sunny.swt_with_vacuum(swt; correction=terms2), [[0.3, 0.1, 0]])
     end
     @test Zcs[1] ≈ Zcs[2] atol=1e-7
@@ -291,13 +291,13 @@ end
             @test dispersion(swt2, [[0.3, 0.1, 0]]) ≈ dispersion(swt, [[0.3, 0.1, 0]])
             @test swt2.classical_energy ≈ swt.classical_energy
         end
-        sc = to_self_consistent_vacuum(swt; grid)
+        sc = to_sc_hf_vacuum(swt; grid)
         # The vacuum about the relaxed structure with its correction scaled by
         # λ, harmonic at λ = 0
         scaled(λ) = Sunny.swt_with_vacuum(sc; correction=[Sunny.BosonMonomial(λ*t.c, t.as, t.ns) for t in sc.vacuum.correction])
-        E(λ) = variational_energy_per_site(scaled(λ); grid)
+        E(λ) = sc_hf_energy_per_site(scaled(λ); grid)
         @test abs(E(1 + 1e-3) - E(1 - 1e-3)) / 2e-3 < 1e-6
-        @test E(1) ≈ variational_energy_per_site(sc; grid) atol=1e-14
+        @test E(1) ≈ sc_hf_energy_per_site(sc; grid) atol=1e-14
         # The variational energy pairs the couplings with Wick expectations,
         # and the corrected energy contracts the monomials of H₂
         st0 = Sunny.StaticExpansion(scaled(0); grid)
@@ -313,20 +313,20 @@ end
         # Calculations about the vacuum must use its grid explicitly
         @test Sunny.OneLoop(sc; η=0.1, grid).grid == grid
         @test_throws "Grid mismatch" Sunny.OneLoop(sc; η=0.1)
-        @test_throws "Grid mismatch" variational_energy_per_site(sc)
+        @test_throws "Grid mismatch" sc_hf_energy_per_site(sc)
         # Relaxing the structure lowers the energy below that of the vacuum
         # solved at the classical structure, in mode :SUN also
         fixed(sw) = Sunny.self_consistent_vacuum(sw, sw.vacuum, grid; relax=false, scf_tol=1e-8, maxiters=200, memory=5)
-        @test E(1) < variational_energy_per_site(fixed(swt); grid)
+        @test E(1) < sc_hf_energy_per_site(fixed(swt); grid)
         let sw1 = SpinWaveTheory(canted_square(1, 1.0; mode=:SUN); measure=nothing)
-            E1(sw) = variational_energy_per_site(sw; grid)
-            @test E1(to_self_consistent_vacuum(sw1; grid)) < E1(fixed(sw1))
+            E1(sw) = sc_hf_energy_per_site(sw; grid)
+            @test E1(to_sc_hf_vacuum(sw1; grid)) < E1(fixed(sw1))
         end
         # A result at another field seeds the solve, frames included, and
         # reaches the same fixed point
-        st12 = to_self_consistent_vacuum(SpinWaveTheory(canted_square(1/2, 1.2); measure=nothing); grid)
-        st′ = to_self_consistent_vacuum(swt; grid, guess=st12)
-        @test variational_energy_per_site(st′; grid) ≈ E(1) atol=1e-12
+        st12 = to_sc_hf_vacuum(SpinWaveTheory(canted_square(1/2, 1.2); measure=nothing); grid)
+        st′ = to_sc_hf_vacuum(swt; grid, guess=st12)
+        @test sc_hf_energy_per_site(st′; grid) ≈ E(1) atol=1e-12
     end
     # The same identity with a biquadratic exchange, whose scalar part is a pair
     # coupling of its own, and an anisotropy, whose sub-leading two-boson words
@@ -336,7 +336,7 @@ end
         sw = SpinWaveTheory(sys; measure=nothing)
         grid = (1, 1, 1)
         st = Sunny.StaticExpansion(sw; grid)
-        @test variational_energy_per_site(sw; grid) ≈ corrected_energy_per_site(sw; grid) +
+        @test sc_hf_energy_per_site(sw; grid) ≈ corrected_energy_per_site(sw; grid) +
               expectation(sw, st, st.terms4) + expectation(sw, st, Sunny.lswt_correction_monomials(sw, Val{2}())) atol=1e-12
     end
     # A ferromagnet against the field is an energy maximum. Its frequencies are
@@ -345,7 +345,7 @@ end
         set_exchange!(sys, -1.0, Bond(1, 1, [1, 0, 0]))
         set_field!(sys, [0, 0, 1])
         set_dipole!(sys, [0, 0, 1], (1, 1, 1, 1))
-        @test_throws "do not stabilize" to_self_consistent_vacuum(SpinWaveTheory(sys; measure=nothing); grid=(8, 8, 1))
+        @test_throws "do not stabilize" to_sc_hf_vacuum(SpinWaveTheory(sys; measure=nothing); grid=(8, 8, 1))
     end
     # The dispersion of the one-step vacuum is the on-shell shift
     # rediagonalized, so they agree to first order. A rhombic anisotropy
@@ -363,7 +363,7 @@ end
         swt = SpinWaveTheory(sys; measure=nothing)
         disp = dressed_poles_on_shell(swt, qs; η=0.01, grid).disp
         shift = norm(disp - dispersion(swt, qs))
-        @test norm(dispersion(to_one_step_vacuum(swt; grid), qs) - disp) < 0.1 * shift
+        @test norm(dispersion(to_hf_vacuum(swt; grid), qs) - disp) < 0.1 * shift
     end
     # A spin in the plane of an easy-plane anisotropy feels no classical field,
     # but its zero-point energy is nonzero, exactly -1/8 here. Its mode is a
@@ -457,7 +457,7 @@ end
             swt = SpinWaveTheory(sys; measure=ssf_trace(sys; apply_g=false))
             st = Sunny.StaticExpansion(swt; tol)
             poles = dressed_poles_on_shell(swt, qs; η=0.05, grid=(8, 8, 1))
-            sc = to_self_consistent_vacuum(swt; grid=(4, 4, 1))
+            sc = to_sc_hf_vacuum(swt; grid=(4, 4, 1))
             return (; ε = dispersion(swt, qs),
                       E = corrected_energy_per_site(swt; tol),
                       n = boson_density(swt; tol),
@@ -465,7 +465,7 @@ end
                       εc = dispersion(Sunny.swt_with_vacuum(swt; correction=st.terms2), qs),
                       λ = poles.disp,
                       Γ = poles.widths,
-                      Esc = variational_energy_per_site(sc; grid=(4, 4, 1)),
+                      Esc = sc_hf_energy_per_site(sc; grid=(4, 4, 1)),
                       I = corrected_intensities(swt, qs, :one_loop; energies=range(0, 3, 61), η=0.1,
                                                       grid=(26, 26, 1)).data)
         end

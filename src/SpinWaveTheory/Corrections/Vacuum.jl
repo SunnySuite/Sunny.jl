@@ -102,7 +102,7 @@ Contractions(g::Contractions, values) = Contractions(g.L, g.index, values, g.noi
 # the phase exp(-2πi 𝐪⋅Δ) gives the real-space result. All labels share one
 # quadrature `quad`, a single pass over the zone. On the loop grid of the cubic
 # self-energy, these averages satisfy the Ward identity against that integrand
-# point by point; see `to_self_consistent_vacuum`.
+# point by point; see `to_sc_hf_vacuum`.
 function contractions(swt::SpinWaveTheory, quad; keys=contraction_keys(swt))
     L = nbands(swt)
     index = Dict(k => n for (n, k) in enumerate(keys))
@@ -146,7 +146,7 @@ function vacuum_modes!(ws::BogoliubovWorkspace, H, swt::SpinWaveTheory, q_superc
     tol = sqrt(eps()) * opnorm(H, 1)
     unstable() = InstabilityError("Quadratic Hamiltonian of the vacuum dynamically unstable at supercell \
                                    wavevector $(vec3_to_string(q_supercell)). If quantum fluctuations \
-                                   stabilize the structure, see `to_self_consistent_vacuum`.")
+                                   stabilize the structure, see `to_sc_hf_vacuum`.")
     all(x -> abs(imag(x)) < tol, λ) || throw(unstable())
     # Within each cluster of degenerate frequencies, eigen returns an arbitrary
     # basis. The positive-norm part of an orthonormal basis of the cluster is a

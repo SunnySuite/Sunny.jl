@@ -455,7 +455,7 @@ Bands do not mix, except within exactly degenerate subspaces, where the shifts
 are the eigenvalues of the self-energy, as degenerate perturbation theory
 requires. Near an accidental crossing of bands that couple, the result is
 unreliable. For an improved result, consider `dispersion` of
-[`to_one_step_vacuum`](@ref), which rediagonalizes the corrected Hamiltonian.
+[`to_hf_vacuum`](@ref), which rediagonalizes the corrected Hamiltonian.
 
 The default `η=0` is valid only without cubic vertices, e.g. for collinear order
 in `:dipole` mode. Then the self-energy is static, the widths vanish, and no

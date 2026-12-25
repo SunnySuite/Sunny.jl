@@ -130,11 +130,11 @@ suggest_magnetic_supercell
 suggest_timestep
 symmetry_equivalent_bonds
 to_inhomogeneous
-to_one_step_vacuum
+to_hf_vacuum
 to_product_space
-to_self_consistent_vacuum
+to_sc_hf_vacuum
 uncertainty_matrix
-variational_energy_per_site
+sc_hf_energy_per_site
 with_hyperparams
 @mix_proposals
 ```

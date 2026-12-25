@@ -39,9 +39,9 @@
 # comparing to exact diagonalization of a cluster with anisotropic interactions
 # and readouts.
 #
-#     Vacuum       to_one_step_vacuum, to_self_consistent_vacuum
+#     Vacuum       to_hf_vacuum, to_sc_hf_vacuum
 #     Spectra      corrected_intensities, dressed_poles_on_shell
-#     Statics      corrected_energy_per_site, variational_energy_per_site,
+#     Statics      corrected_energy_per_site, sc_hf_energy_per_site,
 #                  boson_density, corrected_magnetic_moments
 #     Internals    StaticExpansion, OneLoop, SelfEnergy, corrected_channels
 

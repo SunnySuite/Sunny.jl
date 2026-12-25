@@ -44,7 +44,7 @@ for (row, (; Δ, energies, colorrange)) in enumerate(panels)
     set_param!(sys, :Δ, Δ)
     measure = ssf_custom((q, ssf) -> real(ssf[3, 3]), sys; apply_g=false)
     swt = SpinWaveTheory(sys; measure)
-    swt_hf = to_one_step_vacuum(swt)
+    swt_hf = to_hf_vacuum(swt)
     for (col, scheme) in enumerate((:one_loop, :two_magnon_ladder))
         res = corrected_intensities(swt_hf, path, scheme; energies, η, kernel,
                                     threaded=true, verbose=true)

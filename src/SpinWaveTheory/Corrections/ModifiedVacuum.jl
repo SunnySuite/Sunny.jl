@@ -5,7 +5,7 @@
 # together. Each is a `SpinWaveTheory` built by `swt_with_vacuum`.
 
 """
-    to_one_step_vacuum(swt::SpinWaveTheory; tol=0.01, grid=nothing)
+    to_hf_vacuum(swt::SpinWaveTheory; tol=0.01, grid=nothing)
 
 A modified `swt` where the vacuum of its quadratic Hamiltonian is corrected by
 one mean-field step: the Hartree-Fock decoupling of the four-boson term plus the
@@ -32,9 +32,9 @@ Integration over the Brillouin zone is by adaptive cubature to the relative
 tolerance `tol`, or on a uniform `grid` if specified.
 
 If linear spin wave theory has complex frequencies, there is no harmonic vacuum
-to correct. Consider instead [`to_self_consistent_vacuum`](@ref).
+to correct. Consider instead [`to_sc_hf_vacuum`](@ref).
 """
-function to_one_step_vacuum(swt::SpinWaveTheory; tol=0.01, grid=nothing)
+function to_hf_vacuum(swt::SpinWaveTheory; tol=0.01, grid=nothing)
     check_corrections_supported(swt)
     g = contractions(swt; tol, grid)
     return swt_with_vacuum(swt; correction=mean_field_correction(swt, quartic_monomials(swt), g), info=(; method=:hartree_fock))
@@ -49,22 +49,20 @@ mean_field_correction(swt::SpinWaveTheory, terms4, g::Contractions) =
     [wick_reduce(terms4, g, nothing, Val{2}()); lswt_correction_monomials(swt, Val{2}())]
 
 """
-    to_self_consistent_vacuum(swt::SpinWaveTheory; grid, guess=swt,
-                              scf_tol=1e-8, maxiters=200, memory=5)
+    to_sc_hf_vacuum(swt::SpinWaveTheory; grid, guess=swt, scf_tol=1e-8,
+                    maxiters=200, memory=5)
 
 A modified `swt` where the vacuum and the spin directions are solved according
 to self-consistent Hartree-Fock-Bogoliubov theory. This produces a stationary
-point of the [`variational_energy_per_site`](@ref). The vacuum can be used
-directly by `dispersion` and `intensities`, and as a reference state for
+point of [`sc_hf_energy_per_site`](@ref). The vacuum can be used directly by
+`dispersion` and `intensities`, and as a reference state for
 [`corrected_intensities`](@ref).
 
-Compared to [`to_one_step_vacuum`](@ref), there are two main benefits. First,
+Compared to [`to_hf_vacuum`](@ref), there are two main benefits. First,
 self-consistency can stabilize structures for which linear spin wave theory has
-no vacuum at all, as signaled by complex frequencies. Second, it is
-thermodynamically consistent, because static quantities derive from a single
-variational energy. For example, the magnetization matches the field derivative
-of the energy, and the energies of competing structures can be meaningfully
-compared.
+no vacuum at all, as signaled by complex frequencies. Second, the vacuum is
+derived from the single energy functional [`sc_hf_energy_per_site`](@ref), with
+lower values preferred.
 
 The caveats of the one-step vacuum about cubic vertices apply here too. In
 particular, a Goldstone mode that coexists with cubic vertices acquires a
@@ -85,7 +83,7 @@ applied over the last `memory` iterates. Iterations stop upon convergence to
 `scf_tol`, up to `maxiters` iterations. An `InstabilityError` is thrown if
 quantum fluctuations do not stabilize the structure.
 """
-function to_self_consistent_vacuum(swt::SpinWaveTheory; grid, guess=swt, scf_tol=1e-8, maxiters=200, memory=5)
+function to_sc_hf_vacuum(swt::SpinWaveTheory; grid, guess=swt, scf_tol=1e-8, maxiters=200, memory=5)
     grid isa NTuple{3, Integer} || error("Self-consistency needs grid dimensions `grid = (n1, n2, n3)`.")
     guess.sys.mode == swt.sys.mode && nbands(guess) == nbands(swt) ||
         error("Guess must have the same sites and mode as `swt`")

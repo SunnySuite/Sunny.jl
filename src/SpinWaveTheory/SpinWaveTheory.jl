@@ -44,14 +44,14 @@ Corrections beyond linear spin wave theory, at one-loop order, are available in
 [`corrected_magnetic_moments`](@ref). The [`boson_density`](@ref) signals
 whether the expansion is under control.
 
-A `SpinWaveTheory` may carry a non-harmonic vacuum, see
-[`to_one_step_vacuum`](@ref) and [`to_self_consistent_vacuum`](@ref). Its
-quadratic Hamiltonian then includes the vacuum's correction, which modifies
-linear spin wave quantities like `dispersion`, `intensities`. The one-loop
-corrections employ the vacuum only as a reference state: static quantities are
-expectation values in it, and dynamical ones subtract its correction as a
-counterterm. Corrected observables then agree to one-loop order independent of
-vacuum choice (assuming that the harmonic vacuum exists) except near soft modes.
+A `SpinWaveTheory` may carry a non-harmonic vacuum, see [`to_hf_vacuum`](@ref)
+and [`to_sc_hf_vacuum`](@ref). Its quadratic Hamiltonian then includes the
+vacuum's correction, which modifies linear spin wave quantities like
+`dispersion`, `intensities`. The one-loop corrections employ the vacuum only as
+a reference state: static quantities are expectation values in it, and dynamical
+ones subtract its correction as a counterterm. Corrected observables then agree
+to one-loop order independent of vacuum choice (assuming that the harmonic
+vacuum exists) except near soft modes.
 """
 struct SpinWaveTheory <: AbstractSpinWaveTheory
     sys              :: System       # Private clone, immutable

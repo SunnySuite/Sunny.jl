@@ -139,19 +139,20 @@ function corrected_energy_per_site(swt::SpinWaveTheory; tol=0.01, grid=nothing)
 end
 
 """
-    variational_energy_per_site(swt::SpinWaveTheory; tol=0.01, grid=nothing)
+    sc_hf_energy_per_site(swt::SpinWaveTheory; tol=0.01, grid=nothing)
 
 Expectation value of the Hamiltonian per site, through its four-boson term, in
 the Gaussian state of `swt`. It is the result of
 [`corrected_energy_per_site`](@ref) plus ``⟨H_4⟩`` and the expectation of the
-sub-leading two-boson words of an onsite anisotropy. It is typically used with
-[`to_self_consistent_vacuum`](@ref), whose vacuum makes it stationary.
+sub-leading two-boson words of an onsite anisotropy. This is the energy
+functional of self-consistent Hartree-Fock theory, which is made stationary by
+the vacuum of [`to_sc_hf_vacuum`](@ref).
 
 Integration over the Brillouin zone is by adaptive cubature to the relative
-tolerance `tol`, or on a uniform `grid` if specified. A self-consistent
-vacuum requires `grid = swt.vacuum.grid`.
+tolerance `tol`, or on a uniform `grid` if specified. A self-consistent vacuum
+requires `grid = swt.vacuum.grid`.
 """
-function variational_energy_per_site(swt::SpinWaveTheory; tol=0.01, grid=nothing)
+function sc_hf_energy_per_site(swt::SpinWaveTheory; tol=0.01, grid=nothing)
     check_corrections_supported(swt)
     g = contractions(swt; tol, grid)
     return first(variational_energy(swt.sys, swt.vacuum.frames, g))
