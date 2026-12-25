@@ -9,17 +9,19 @@ cryst = Crystal(latvecs, positions, 70)
 sys = System(cryst, [1 => Moment(s=1/2, g=0.94)], :dipole)
 sys = reshape_supercell(sys, primitive_cell(cryst))
 
-R = [-1/√2 0 -1/√2; 1/√2 0 -1/√2; 0 -1 0]
+x̂ = [-1, 0, -1] / √2
+ŷ = [1, 0, -1] / √2
+ẑ = [0, -1, 0]
 
 zbond = Bond(1, 3, [0, 0, 0])
 set_exchange!(sys, 1.0, zbond, :J => 0.0)
-set_exchange!(sys, R' * [0 1 0; 1 0 0; 0 0 0] * R, zbond, :Γ => 0.0)
-set_exchange!(sys, R' * [0 0 0; 0 0 0; 0 0 1] * R, zbond, :K => 0.0)
+set_exchange!(sys, x̂ * ŷ' + ŷ * x̂', zbond, :Γ => 0.0)
+set_exchange!(sys, ẑ * ẑ', zbond, :K => 0.0)
 
 xbond = Bond(3, 5, [0, 0, 0])
 set_exchange!(sys, 1.0, xbond, :J′ => 0.0)
-set_exchange!(sys, R' * [0 0 0; 0 0 1; 0 1 0] * R, xbond, :Γ′ => 0.0)
-set_exchange!(sys, R' * [1 0 0; 0 0 0; 0 0 0] * R, xbond, :K′ => 0.0)
+set_exchange!(sys, ŷ * ẑ' + ẑ * ŷ', xbond, :Γ′ => 0.0)
+set_exchange!(sys, x̂ * x̂', xbond, :K′ => 0.0)
 
 labels = [:J, :Γ, :J′, :Γ′]
 

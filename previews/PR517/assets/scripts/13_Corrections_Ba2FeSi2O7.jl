@@ -32,7 +32,7 @@ res1 = domain_average(cryst, path; rotations, weights) do path
     intensities(swtA, path; energies, η)
 end
 res2 = domain_average(cryst, path; rotations, weights) do path
-    Sunny.corrected_intensities(swtB, path, :one_loop; energies, η,
+    corrected_intensities(swtB, path, :one_loop; energies, η,
                                 threaded=true, verbose=true)
 end
 
