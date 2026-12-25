@@ -25,23 +25,27 @@ sys = reshape_supercell(sys, primitive_cell(cryst))
 # Label the effective spin interactions in the language of the compass model.
 # The expressions come from "Supplementary Note 4" of the Okuma et al. paper.
 #
-# Each Pr ion is surrounded by an O₆ octahedron, which defines a natural local
-# frame. The rotation matrix ``R`` maps from the global Cartesian frame to this
-# local frame.
+# Each Pr ion is surrounded by an O₆ octahedron, which defines natural cubic
+# axes ``(\hat{x}, \hat{y}, \hat{z})``. In the global Cartesian frame, aligned
+# with the orthorhombic axes ``(a, b, c)``, these are:
 
-R = [-1/√2 0 -1/√2; 1/√2 0 -1/√2; 0 -1 0]
+x̂ = [-1, 0, -1] / √2
+ŷ = [1, 0, -1] / √2
+ẑ = [0, -1, 0]
 ;#hide
 
 # Nearest-neighbor bonds connecting different zigzag chains are the "z-bonds" of
 # the compass-model. Label coupling strengths ``(J, Γ, K)``. For example, the
 # notation `:J => 0.0` assigns the symbol `:J` to the Heisenberg coupling and
 # initializes its strength to zero. Labeled parameters can be modified using,
-# e.g., [`set_params!`](@ref).
+# e.g., [`set_params!`](@ref). A spin component along a cubic axis is, e.g.,
+# ``S^z = \hat{z} ⋅ 𝐒``, so the Kitaev term ``K S_i^z S_j^z`` has exchange
+# matrix ``K \hat{z} \hat{z}^T``.
 
 zbond = Bond(1, 3, [0, 0, 0])
 set_exchange!(sys, 1.0, zbond, :J => 0.0)
-set_exchange!(sys, R' * [0 1 0; 1 0 0; 0 0 0] * R, zbond, :Γ => 0.0)
-set_exchange!(sys, R' * [0 0 0; 0 0 0; 0 0 1] * R, zbond, :K => 0.0)
+set_exchange!(sys, x̂ * ŷ' + ŷ * x̂', zbond, :Γ => 0.0)
+set_exchange!(sys, ẑ * ẑ', zbond, :K => 0.0)
 
 # Nearest-neighbor bonds within each zigzag chain are the "x-bonds" and
 # "y-bonds" of the compass-model. Their equivalence is fixed by Fddd spacegroup
@@ -49,8 +53,8 @@ set_exchange!(sys, R' * [0 0 0; 0 0 0; 0 0 1] * R, zbond, :K => 0.0)
 
 xbond = Bond(3, 5, [0, 0, 0])
 set_exchange!(sys, 1.0, xbond, :J′ => 0.0)
-set_exchange!(sys, R' * [0 0 0; 0 0 1; 0 1 0] * R, xbond, :Γ′ => 0.0)
-set_exchange!(sys, R' * [1 0 0; 0 0 0; 0 0 0] * R, xbond, :K′ => 0.0)
+set_exchange!(sys, ŷ * ẑ' + ẑ * ŷ', xbond, :Γ′ => 0.0)
+set_exchange!(sys, x̂ * x̂', xbond, :K′ => 0.0)
 
 # The model ansatz sets ``K = K' = 0``. Four parameters are left for fitting.
 
